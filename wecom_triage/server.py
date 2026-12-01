@@ -10,6 +10,7 @@
 import json
 import logging
 import os
+import secrets
 import threading
 import time
 import webbrowser
@@ -44,7 +45,11 @@ class AppState:
         self.cfg = cfgmod.load(config_path)
         self.source = None
         self.source_kwargs = dict(source_kwargs or {})
-        self._lock = threading.Lock()
+        self._lock = threading.RLock()
+        self.csrf_token = secrets.token_urlsafe(32)
+        self.config_error = ""
+        self._config_stamp = self._stamp()
+        self._worker = None
         # 前端点「退出程序」时置位，启动器据此收尾。
         # 这是兜底：万一浏览器关窗后进程没退（Edge 偶尔会这样），用户仍有办法彻底关掉。
         self.quit_event = threading.Event()
@@ -53,20 +58,63 @@ class AppState:
         self.collect_stats = None
         self.collect_error = ""
 
+    def _stamp(self):
+        try:
+            stat = os.stat(self.config_path)
+            return stat.st_mtime_ns, stat.st_size
+        except OSError:
+            return None
+
+    def reload_config(self):
+        with self._lock:
+            stamp = self._stamp()
+            if stamp == self._config_stamp:
+                return
+            try:
+                if stamp is None:
+                    raise cfgmod.ConfigError("配置文件不存在，继续使用上次有效配置")
+                cfg = cfgmod.load(self.config_path)
+            except (cfgmod.ConfigError, OSError, UnicodeError) as e:
+                self.config_error = str(e)
+            else:
+                self.cfg = cfg
+                self.config_error = ""
+            self._config_stamp = stamp
+
+    def update_config(self, body, save=False):
+        with self._lock:
+            self.reload_config()
+            cfg = cfgmod.build_update(self.cfg, body)
+            if save:
+                cfgmod.save(cfg, self.config_path)
+                self.cfg = cfg
+                self._config_stamp = self._stamp()
+                self.config_error = ""
+            return cfg
+
+    def close(self):
+        with self._lock:
+            self.quit_event.set()
+            worker = self._worker
+        if worker is not None and worker is not threading.current_thread():
+            worker.join()
+
     # ---------------- 后台采集 ----------------
     def start_background_collect(self) -> None:
         # 必须在调用线程里就占位：如果放到工作线程里才置位，
         # 短时间内连点两次「重新采集」会同时起两个采集线程（实测踩到过）。
         with self._lock:
-            if self.collecting:
+            if self.collecting or self.quit_event.is_set():
                 return
+            self.reload_config()
             self.collecting = True
-        self.collect_error = ""
-        threading.Thread(target=self._collect_worker, daemon=True).start()
+            self.collect_error = ""
+            self._worker = threading.Thread(target=self._collect_worker, daemon=True)
+            self._worker.start()
 
     def _collect_worker(self) -> None:
         try:
-            stats = self.collector().sync()
+            stats = self.collector().sync(stop_event=self.quit_event)
             self.collect_stats = stats
             log.info("采集完成：新增 %s 条", stats.get("新增消息"))
         except SourceError as e:
@@ -76,16 +124,27 @@ class AppState:
             self.collect_error = f"{type(e).__name__}: {e}"
             log.exception("采集异常")
         finally:
-            self.collecting = False
+            with self._lock:
+                self.collecting = False
 
     def collector(self) -> Collector:
-        if self.source is None:
-            self.source = open_source(**self.source_kwargs)
+        kwargs = dict(self.source_kwargs)
+        if not kwargs.get("db_dir"):
+            kwargs["db_dir"] = os.environ.get("WECOM_DB_DIR") or self.store.get_meta("source_db_dir")
+        # 重新读取快照时也重新加载姓名/账号信息。
+        self.source = open_source(**kwargs)
         return Collector(self.source, self.store, self.cfg)
 
     def state_payload(self) -> dict:
-        data = snapshot(self.store, self.cfg)
-        data["config"] = self.cfg
+        self.reload_config()
+        cfg = self.cfg
+        data = snapshot(self.store, cfg)
+        data["config"] = cfg
+        data["config_error"] = self.config_error
+        data["last_sync"] = float(self.store.get_meta("last_sync", 0))
+        data["source_snapshot_at"] = float(self.store.get_meta("source_snapshot_at", 0))
+        freshness = getattr(self.source, "freshness", None)
+        data["source_lag_seconds"] = freshness()["lag_seconds"] if callable(freshness) else 0
         data["stats"] = self.store.stats()
         data["collecting"] = self.collecting
         data["collect_stats"] = self.collect_stats
@@ -103,16 +162,37 @@ def _make_handler(app: AppState):
     class Handler(BaseHTTPRequestHandler):
         server_version = "wecom-triage/0.1"
 
+        def setup(self):
+            super().setup()
+            self.connection.settimeout(5)
+
+        def _trusted(self, mutation=False):
+            port = self.server.server_address[1]
+            hosts = {f"127.0.0.1:{port}", f"localhost:{port}"}
+            host = self.headers.get("Host", "")
+            origin = self.headers.get("Origin")
+            if (host not in hosts or (origin is not None and origin != f"http://{host}")
+                    or self.headers.get("Sec-Fetch-Site") == "cross-site"):
+                self._json(403, {"error": "请求来源不受信任"})
+                return False
+            if mutation and not secrets.compare_digest(self.headers.get("X-Triage-Token", ""), app.csrf_token):
+                self._json(403, {"error": "请求令牌无效，请刷新页面"})
+                return False
+            return True
+
         # ---------------- 工具 ----------------
         def _send(self, code: int, body: bytes, content_type: str):
             self.send_response(code)
             self.send_header("Content-Type", content_type)
             self.send_header("Content-Length", str(len(body)))
             self.send_header("Cache-Control", "no-store")
+            self.send_header("X-Content-Type-Options", "nosniff")
+            self.send_header("X-Frame-Options", "DENY")
+            self.send_header("Content-Security-Policy", "frame-ancestors 'none'")
             self.end_headers()
             try:
                 self.wfile.write(body)
-            except (BrokenPipeError, ConnectionAbortedError):
+            except (BrokenPipeError, ConnectionAbortedError, ConnectionResetError):
                 pass
 
         def _json(self, code: int, obj):
@@ -120,13 +200,20 @@ def _make_handler(app: AppState):
                        "application/json; charset=utf-8")
 
         def _read_json(self) -> dict:
+            if self.headers.get_content_type() != "application/json":
+                raise ValueError("Content-Type 必须为 application/json")
+            if self.headers.get("Transfer-Encoding"):
+                raise ValueError("不支持 Transfer-Encoding")
             length = int(self.headers.get("Content-Length") or 0)
-            if not length:
-                return {}
+            if not 0 < length <= 1024 * 1024:
+                raise ValueError("请求体必须在 1 字节到 1 MiB 之间")
             try:
-                return json.loads(self.rfile.read(length).decode("utf-8")) or {}
-            except (ValueError, UnicodeDecodeError):
-                return {}
+                body = json.loads(self.rfile.read(length).decode("utf-8"))
+            except (ValueError, UnicodeDecodeError, OSError) as e:
+                raise ValueError("请求体不是合法 JSON") from e
+            if not isinstance(body, dict):
+                raise ValueError("请求体必须是 JSON 对象")
+            return body
 
         def _static(self, path: str):
             rel = path.lstrip("/") or "index.html"
@@ -145,10 +232,15 @@ def _make_handler(app: AppState):
 
         # ---------------- 路由 ----------------
         def do_GET(self):
+            if not self._trusted():
+                return
             path = urlparse(self.path).path
+            if path == "/api/bootstrap":
+                return self._json(200, {"token": app.csrf_token})
             if path == "/api/state":
                 return self._json(200, app.state_payload())
             if path == "/api/config":
+                app.reload_config()
                 return self._json(200, app.cfg)
             if path == "/api/conversation":
                 return self._conversation(urlparse(self.path).query)
@@ -197,16 +289,20 @@ def _make_handler(app: AppState):
             })
 
         def do_POST(self):
+            if not self._trusted(mutation=True):
+                return
             path = urlparse(self.path).path
-            body = self._read_json()
+            try:
+                body = self._read_json()
+            except ValueError as e:
+                return self._json(400, {"error": str(e)})
 
             if path == "/api/preview":
                 # 只算不存。必须合并到「当前已保存的配置」上，
                 # 而不是从默认值开始 —— 否则只提交一个开关的局部预览
                 # 会把已保存的标签分配全部丢掉。
                 try:
-                    merged = cfgmod.merge(app.cfg, body.get("config") or {})
-                    cfg = cfgmod.normalize(merged)
+                    cfg = app.update_config(body)
                 except cfgmod.ConfigError as e:
                     return self._json(400, {"error": str(e)})
                 data = snapshot(app.store, cfg)
@@ -214,11 +310,11 @@ def _make_handler(app: AppState):
 
             if path == "/api/config":
                 try:
-                    cfg = cfgmod.normalize(body.get("config") or {})
+                    cfg = app.update_config(body, save=True)
                 except cfgmod.ConfigError as e:
                     return self._json(400, {"error": str(e)})
-                cfgmod.save(cfg, app.config_path)
-                app.cfg = cfg
+                except OSError as e:
+                    return self._json(500, {"error": f"配置保存失败：{e}"})
                 log.info("配置已保存：%s", app.config_path)
                 data = app.state_payload()
                 return self._json(200, data)
@@ -231,7 +327,7 @@ def _make_handler(app: AppState):
 
             if path == "/api/handle":
                 username = body.get("username") or ""
-                if not username:
+                if not isinstance(username, str) or not username:
                     return self._json(400, {"error": "缺少 username"})
                 # 只是「在本机忽略这次未读」，微信那边依然算未读；
                 # 之后再来新消息会自动重新出现。
@@ -242,7 +338,9 @@ def _make_handler(app: AppState):
 
             if path == "/api/quit":
                 app.quit_event.set()
-                return self._json(200, {"ok": True, "message": "正在退出"})
+                self._json(200, {"ok": True, "message": "正在退出"})
+                threading.Thread(target=self.server.shutdown, daemon=True).start()
+                return
 
             return self._json(404, {"error": "unknown endpoint"})
 
@@ -254,7 +352,9 @@ def _make_handler(app: AppState):
 
 def create_server(app: AppState, port: int) -> ThreadingHTTPServer:
     """建一个只监听本机的 HTTP 服务（不启动）。"""
-    return ThreadingHTTPServer(("127.0.0.1", port), _make_handler(app))
+    server = ThreadingHTTPServer(("127.0.0.1", port), _make_handler(app))
+    server.daemon_threads = False
+    return server
 
 
 def serve(store, config_path: str, port: int = 8765, open_browser: bool = True,
@@ -262,7 +362,7 @@ def serve(store, config_path: str, port: int = 8765, open_browser: bool = True,
     """启动面板。阻塞运行，Ctrl+C 退出。"""
     app = AppState(store, config_path, source_kwargs)
     httpd = create_server(app, port)
-    url = f"http://127.0.0.1:{port}/"
+    url = f"http://127.0.0.1:{httpd.server_address[1]}/"
     print(f"面板已启动：{url}")
     print("（只监听本机 127.0.0.1，不对外网开放；Ctrl+C 退出）")
     if background_collect:
@@ -275,3 +375,4 @@ def serve(store, config_path: str, port: int = 8765, open_browser: bool = True,
         print("\n正在关闭...")
     finally:
         httpd.server_close()
+        app.close()

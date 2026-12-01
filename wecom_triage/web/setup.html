@@ -41,6 +41,9 @@
 let state = null;        // 服务端快照
 let assignments = {};    // username -> 标签
 let labelRows = [];      // [{name, base, sla, muted}]
+let defaultLabel = "";
+let tagMapping = {};
+let sensitivityChanged = false;
 const IS_FIRST = new URLSearchParams(location.search).get("first") === "1";
 
 const WELCOME = `
@@ -74,6 +77,7 @@ function renderAssignments() {
   const names = labelRows.map(r => r.name).filter(Boolean);
   const opts = (sel) => names.map(n =>
     `<option ${n === sel ? "selected" : ""}>${esc(n)}</option>`).join("");
+  document.getElementById("f-default-label").innerHTML = opts(defaultLabel);
   const list = (state.known_sessions || []);
   const extra = Object.keys(assignments)
     .filter(k => !list.some(s => s.username === k || s.name === k))
@@ -96,9 +100,12 @@ function renderAssignments() {
 
 function buildForm(cfg) {
   labelRows = Object.entries(cfg.labels || {}).map(([name, s]) => ({
-    name, base: s.base ?? 50, sla: s.sla_minutes ?? 240, muted: !!s.muted
+    name, base: s.base ?? 50, sla: s.sla_minutes ?? 240, muted: !!s.muted, extra: { ...s }
   }));
   assignments = { ...(cfg.assignments || {}) };
+  defaultLabel = cfg.default_label;
+  tagMapping = { ...(cfg.tag_mapping || {}) };
+  sensitivityChanged = false;
 
   const q = cfg.quiet_hours || {};
   const g = cfg.group_defaults || {};
@@ -119,7 +126,7 @@ function buildForm(cfg) {
       </label>
       <label class="field"><span>群普通发言</span>
         <input type="checkbox" id="f-mention-only" ${g.mention_only ? "checked" : ""}>
-        只保留 @我 / 回复我（不勾选 = 普通发言也进列表，只是排后面）
+        只保留 @我（按昵称识别；暂不识别引用回复）
       </label>
       <label class="field"><span>群基础分</span>
         <input type="number" id="f-group-base" value="${g.base ?? 25}" min="0" max="100">
@@ -135,12 +142,13 @@ function buildForm(cfg) {
         <tbody id="label-rows"></tbody>
       </table>
       <button id="btn-add-label" style="margin-top:8px">+ 添加标签</button>
+      <label class="field"><span>默认标签</span><select id="f-default-label"></select></label>
     </div>
 
     <div class="section">
       <h2>③ 给会话分配标签</h2>
       <p class="hint">「微信标签」列是从微信读到的联系人标签；不分配就走「默认」。
-        可以先用 <code>python -m wecom_triage import-tags</code> 一键导入。</p>
+        采集期间列表会自动更新，已经填写的分配会保留。</p>
       <table class="grid">
         <thead><tr><th>会话</th><th>微信标签</th><th>本程序标签</th></tr></thead>
         <tbody id="assign-rows"></tbody>
@@ -174,6 +182,7 @@ function buildForm(cfg) {
         <input type="text" id="f-quiet-except" style="flex:1"
                value="${esc((q.except_labels || []).join(","))}" placeholder="家人,老板">
       </label>
+    </div>
     <div class="section">
       <h2>⑥ 陈年未读</h2>
       <p class="hint">晾了很久的未读要降级——4 天没看的东西，本来就不该算急事。</p>
@@ -194,6 +203,28 @@ function buildForm(cfg) {
 }
 
 /* ---------------- 读取表单 ---------------- */
+function readAssignments() {
+  const next = {};
+  document.querySelectorAll("[data-assign]").forEach(sel => {
+    if (sel.value) next[sel.dataset.assign] = sel.value;
+  });
+  assignments = next;
+}
+
+function replaceLabelReferences(oldName, newName) {
+  for (const map of [assignments, tagMapping]) {
+    for (const key of Object.keys(map)) {
+      if (map[key] !== oldName) continue;
+      if (newName) map[key] = newName;
+      else delete map[key];
+    }
+  }
+  if (defaultLabel === oldName) defaultLabel = newName || labelRows[0]?.name || "";
+  const input = document.getElementById("f-quiet-except");
+  input.value = input.value.split(/[,，\s]+/).filter(Boolean)
+    .map(name => name === oldName ? newName : name).filter(Boolean).join(",");
+}
+
 function readLabels() {
   const out = {};
   document.querySelectorAll("[data-lb]").forEach(el => {
@@ -201,15 +232,20 @@ function readLabels() {
     const row = labelRows[i];
     if (!row) return;
     const key = el.dataset.lb;
-    if (key === "name") row.name = el.value.trim();
+    if (key === "name") {
+      const next = el.value.trim();
+      if (next && next !== row.name && !labelRows.some(r => r !== row && r.name === next)) {
+        replaceLabelReferences(row.name, next);
+        row.name = next;
+      }
+    }
     else if (key === "base") row.base = Number(el.value) || 0;
     else if (key === "sla") row.sla = Number(el.value) || 1;
     else if (key === "muted") row.muted = el.checked;
   });
   labelRows.forEach(r => {
     if (!r.name) return;
-    out[r.name] = { base: r.base, sla_minutes: r.sla };
-    if (r.muted) out[r.name].muted = true;
+    out[r.name] = { ...(r.extra || {}), base: r.base, sla_minutes: r.sla, muted: r.muted };
   });
   return out;
 }
@@ -222,16 +258,18 @@ function parseKeywords(text) {
 }
 
 function collectConfig() {
+  readAssignments();
+  const names = [...document.querySelectorAll('[data-lb="name"]')].map(el => el.value.trim());
+  if (names.some(name => !name) || new Set(names).size !== names.length || !names.length)
+    throw new Error("标签名不能为空或重复，至少保留一个标签");
+  const labels = readLabels();
   const except = document.getElementById("f-quiet-except").value
     .split(/[,，\s]+/).map(s => s.trim()).filter(Boolean);
-  const assign = {};
-  document.querySelectorAll("[data-assign]").forEach(sel => {
-    if (sel.value) assign[sel.dataset.assign] = sel.value;
-  });
   // 从完整配置出发再覆盖本表单管理的字段：
   // 这样保存时不会把表单没管的段落（urgency / signals / msg_type_bonus …）重置掉，
   // 同时删除的标签也能真正生效（整体替换 labels，而不是深合并）。
   const base = JSON.parse(JSON.stringify(state.config || {}));
+  if (sensitivityChanged) delete base.tiers;
   return Object.assign(base, {
     sensitivity: document.getElementById("f-sensitivity").value,
     group_defaults: {
@@ -239,8 +277,10 @@ function collectConfig() {
       mention_only: document.getElementById("f-mention-only").checked,
       base: Number(document.getElementById("f-group-base").value) || 0,
     },
-    labels: readLabels(),
-    assignments: assign,
+    labels,
+    default_label: defaultLabel,
+    tag_mapping: tagMapping,
+    assignments: { ...assignments },
     quiet_hours: {
       ...(base.quiet_hours || {}),
       enabled: document.getElementById("f-quiet-on").checked,
@@ -267,45 +307,61 @@ function collectConfig() {
 
 /* ---------------- 实时预览 ---------------- */
 let pvTimer = null;
+let previewRequest = 0;
 
 async function doPreview() {
+  const request = ++previewRequest;
   const msg = document.getElementById("pv-msg");
   msg.textContent = "计算中…";
   msg.className = "msg";
   try {
-    const data = await api("/api/preview", { config: collectConfig() });
+    const data = await api("/api/preview", { config: collectConfig(), mode: "replace" });
+    if (request !== previewRequest) return;
     renderColumns(data.sessions || [], document.getElementById("preview"), { actions: false });
     msg.textContent = `${(data.sessions || []).length} 个会话`;
   } catch (e) {
+    if (request !== previewRequest) return;
     msg.textContent = e.message;
     msg.className = "msg err";
   }
 }
 
 function schedulePreview() {
+  ++previewRequest;
   clearTimeout(pvTimer);
   pvTimer = setTimeout(doPreview, 350);
 }
 
 function wire() {
   document.getElementById("form").addEventListener("input", (ev) => {
+    if (ev.target.dataset.assign !== undefined) readAssignments();
     if (ev.target.dataset.lb) {
+      readAssignments();
       readLabels();
       if (ev.target.dataset.lb === "name") renderAssignments();
     }
     schedulePreview();
   });
-  document.getElementById("form").addEventListener("change", schedulePreview);
+  document.getElementById("form").addEventListener("change", (ev) => {
+    if (ev.target.dataset.assign !== undefined) readAssignments();
+    if (ev.target.id === "f-default-label") defaultLabel = ev.target.value;
+    if (ev.target.id === "f-sensitivity") sensitivityChanged = true;
+    schedulePreview();
+  });
   document.getElementById("form").addEventListener("click", (ev) => {
     const del = ev.target.closest("[data-del-label]");
     if (del) {
+      if (labelRows.length <= 1) { toast("至少保留一个标签", true); return; }
+      readAssignments();
       readLabels();
-      labelRows.splice(Number(del.dataset.delLabel), 1);
+      const removed = labelRows.splice(Number(del.dataset.delLabel), 1)[0];
+      replaceLabelReferences(removed.name, "");
       renderLabels();
       schedulePreview();
       return;
     }
     if (ev.target.id === "btn-add-label") {
+      readAssignments();
       readLabels();
       labelRows.push({ name: "新标签" + (labelRows.length + 1), base: 50, sla: 240, muted: false });
       renderLabels();
@@ -319,7 +375,8 @@ document.getElementById("btn-save").addEventListener("click", async () => {
   const msg = document.getElementById("save-msg");
   btn.disabled = true;
   try {
-    state = await api("/api/config", { config: collectConfig() });
+    state = await api("/api/config", { config: collectConfig(), mode: "replace" });
+    buildForm(state.config);
     if (IS_FIRST) {
       // 首次设置完成 → 进主界面
       msg.textContent = "设置已保存，正在进入…";
@@ -353,6 +410,17 @@ playIntro();
     buildForm(state.config);
     wire();
     doPreview();
+    setInterval(async () => {
+      try {
+        const fresh = await api("/api/state");
+        if (JSON.stringify(fresh.known_sessions) !== JSON.stringify(state.known_sessions)) {
+          readAssignments();
+          state.known_sessions = fresh.known_sessions;
+          renderAssignments();
+          schedulePreview();
+        }
+      } catch (e) { document.getElementById("pv-msg").textContent = e.message; }
+    }, 2500);
   } catch (e) {
     toast("加载失败：" + e.message, true);
   }

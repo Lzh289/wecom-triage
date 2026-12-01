@@ -13,6 +13,7 @@
 import time
 
 from .scorer import MessageInput, Scorer
+from .collector import in_scope
 
 
 def resolve_label(cfg: dict, store, name: str, username: str):
@@ -50,32 +51,30 @@ def build_sessions(store, cfg: dict, now: float = None) -> list:
 
     sessions = []
     for row in store.sessions():
+        if not in_scope(row, cfg):
+            continue
         username = row["username"]
         is_group = bool(row["is_group"])
 
         unread_n = int(row.get("unread") or 0)
 
-        incoming = store.incoming(username)
-        if not incoming:
+        if unread_n <= 0:
             continue
 
         # 2) 未读窗口
         window = None
         if exact_unread:
-            ids = store.unread_ids(username)
-            exact_window = [m for m in incoming if int(m.get("local_id") or 0) in ids]
+            exact_window = store.incoming(username, limit=unread_n, exact=True)
             # 实测发现清单并不总是完整：微信说「遇金易」有 1 条未读，清单里 0 条；
             # 「12355青年之声」说 10 条，清单只有 3 条。
             # 所以只在清单能覆盖全部未读数时才采信它，否则退回推断——
             # 宁可回到近似，也不能让条数和微信对不上。
             if unread_n and len(exact_window) >= unread_n:
                 window = exact_window
-            elif unread_n == 0 and exact_window:
-                window = exact_window      # 微信没清零但清单还有，以清单为准
         if window is None:
             if unread_n <= 0:
                 continue          # 微信显示已读完
-            window = incoming[-unread_n:] if len(incoming) > unread_n else incoming
+            window = store.incoming(username, limit=unread_n)
         if not window:
             continue
 
@@ -84,13 +83,13 @@ def build_sessions(store, cfg: dict, now: float = None) -> list:
         if ignored_at and max(float(m.get("create_time") or 0) for m in window) <= ignored_at:
             continue
 
-        # 4) 群聊「只保留 @我/回复我」模式
+        # 4) 群聊「只保留 @我」模式（源库尚未解析引用关系）
         if is_group and mention_only:
             window = [m for m in window if m.get("mentioned")]
             if not window:
                 continue
 
-        last_self = store.last_self_time(username)
+        last_self = store.last_self_key(username)
         inputs = []
         for index, m in enumerate(window, start=1):
             create_time = float(m.get("create_time") or 0)
@@ -101,7 +100,8 @@ def build_sessions(store, cfg: dict, now: float = None) -> list:
                 create_time=create_time,
                 is_group=is_group,
                 is_self=bool(m.get("is_self")),
-                already_replied=last_self > create_time,
+                already_replied=last_self > (create_time, m.get("sort_seq") or 0,
+                                             m.get("local_id") or 0),
                 streak=index,                 # 未读窗口里第几条，越堆越急
                 mentioned_me=bool(m.get("mentioned")),
             ))
@@ -129,13 +129,15 @@ def snapshot(store, cfg: dict, now: float = None) -> dict:
 
     # 诚实统计：微信里还有未读，但没进列表的那部分（公众号、读不到正文、本机已忽略）。
     # 不显示出来，用户会以为「微信有 747 条未读，你这只显示 25 条，是不是坏了」。
-    shown = {s.username for s in sessions}
+    shown = {s.username: s.unread for s in sessions}
     hidden = 0
+    source_unread = 0
     for row in store.sessions():
         unread = int(row.get("unread") or 0)
-        if unread > 0 and row["username"] not in shown:
-            hidden += unread
+        source_unread += max(0, unread)
+        hidden += max(0, unread - shown.get(row["username"], 0))
     summary["未显示的未读"] = hidden
+    summary["源库未读"] = source_unread
 
     return {
         "sessions": [s.to_dict() for s in sessions],

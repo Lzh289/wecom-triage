@@ -2,33 +2,45 @@
 
 const TIER_LABEL = { P0: "立刻回", P1: "今天回", P2: "有空看", P3: "可忽略" };
 
-/* 开场动画：注入一层覆盖页面的标题+标语，约 1.5 秒后自动消失。
-   动画全由 CSS 驱动，这里只负责插入和在结束后移除节点。 */
+/* 开场动画：注入一屏 "For better communication"，字母从左到右逐个出现，
+   约 2 秒后自动消失。动画全由 CSS 驱动，这里只负责插入和在结束后移除节点。 */
+const INTRO_TEXT = "For better communication";
+
 function playIntro() {
   const reduce = window.matchMedia
     && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
   if (reduce || document.getElementById("intro")) return;
 
+  // 每个字母一个 span，靠 --d 拉开出现时间；空格用 &nbsp; 保持不被合并。
+  const letters = Array.from(INTRO_TEXT).map((ch, i) => {
+    const glyph = ch === " " ? "&nbsp;" : esc(ch);
+    return `<span class="intro-letter" style="--d:${i * 42}ms">${glyph}</span>`;
+  }).join("");
+
   const el = document.createElement("div");
   el.id = "intro";
   el.className = "intro";
-  el.innerHTML =
-    '<div class="intro-title">企业微信未读概览</div>' +
-    '<div class="intro-rule"></div>' +
-    '<div class="intro-tagline">For better communication</div>';
+  el.innerHTML = `<div class="intro-text">${letters}</div>`;
   document.body.appendChild(el);
 
   const remove = () => el.remove();
   el.addEventListener("animationend", (ev) => {
     if (ev.animationName === "intro-out") remove();
   });
-  setTimeout(remove, 2500);        // 兜底：动画事件没触发也要清掉
+  setTimeout(remove, 3400);        // 兜底：动画事件没触发也要清掉
 }
 
+let tokenPromise = null;
 async function api(path, body) {
+  let token;
+  if (body !== undefined) {
+    if (!tokenPromise) tokenPromise = api("/api/bootstrap").then(data => data.token)
+      .catch(error => { tokenPromise = null; throw error; });
+    token = await tokenPromise;
+  }
   const opt = body === undefined
     ? {}
-    : { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) };
+    : { method: "POST", headers: { "Content-Type": "application/json", "X-Triage-Token": token }, body: JSON.stringify(body) };
   const res = await fetch(path, opt);
   const data = await res.json().catch(() => ({}));
   if (!res.ok) throw new Error(data.error || `请求失败 (${res.status})`);

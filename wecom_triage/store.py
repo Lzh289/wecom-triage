@@ -78,6 +78,13 @@ class Store:
         cols = {r["name"] for r in self._conn.execute("PRAGMA table_info(sessions)")}
         if "ignored_at" not in cols:
             self._conn.execute("ALTER TABLE sessions ADD COLUMN ignored_at REAL")
+        for name, declaration in (("collected_time", "REAL"),
+                                  ("collected_unread", "INTEGER"),
+                                  ("active", "INTEGER NOT NULL DEFAULT 1")):
+            if name not in cols:
+                self._conn.execute(f"ALTER TABLE sessions ADD COLUMN {name} {declaration}")
+        self._conn.execute("CREATE INDEX IF NOT EXISTS idx_messages_window "
+                           "ON messages(username, is_self, create_time, sort_seq, local_id)")
 
     def close(self) -> None:
         with self._lock:
@@ -97,7 +104,8 @@ class Store:
                     is_group=excluded.is_group,
                     unread=excluded.unread,
                     last_time=excluded.last_time,
-                    updated_at=excluded.updated_at
+                    updated_at=excluded.updated_at,
+                    active=1
                 """,
                 (username, name, int(bool(is_group)), int(unread or 0), float(last_time or 0), now),
             )
@@ -110,10 +118,26 @@ class Store:
             ).fetchone()
         return float(row["last_time"]) if row else 0.0
 
+    def collection_checkpoint(self, username: str):
+        with self._lock:
+            row = self._conn.execute(
+                "SELECT collected_time, collected_unread FROM sessions WHERE username=?",
+                (username,),
+            ).fetchone()
+        return tuple(row) if row else (None, None)
+
+    def finish_session_scan(self, usernames: list) -> None:
+        """仅在完整扫描后标记已从源库消失的会话，截断扫描不能据此删除会话。"""
+        seen = set(usernames)
+        with self._lock, self._conn:
+            rows = self._conn.execute("SELECT username FROM sessions").fetchall()
+            self._conn.executemany("UPDATE sessions SET active=? WHERE username=?",
+                                   [(int(r[0] in seen), r[0]) for r in rows])
+
     def sessions(self) -> list:
         with self._lock:
             rows = self._conn.execute(
-                "SELECT * FROM sessions ORDER BY last_time DESC"
+                "SELECT * FROM sessions WHERE active=1 ORDER BY last_time DESC, username"
             ).fetchall()
         return [dict(r) for r in rows]
 
@@ -127,9 +151,9 @@ class Store:
         return row["username"] if row else name_or_username
 
     # ---------------- 消息 ----------------
-    def upsert_messages(self, rows: list) -> int:
-        """批量写入；已存在的行只更新正文，不覆盖 handled_at。"""
-        if not rows:
+    def upsert_messages(self, rows: list, checkpoint=None) -> int:
+        """批量更新元数据并原子推进成功检查点，不覆盖 handled_at；返回实际新增数。"""
+        if not rows and checkpoint is None:
             return 0
         payload = [
             (
@@ -140,8 +164,10 @@ class Store:
             )
             for r in rows
         ]
-        with self._lock:
-            before = self._conn.total_changes
+        with self._lock, self._conn:
+            usernames = list({r["username"] for r in rows})
+            count_sql = "SELECT COUNT(*) FROM messages WHERE username IN (" + ",".join("?" for _ in usernames) + ")"
+            before = self._conn.execute(count_sql, usernames).fetchone()[0]
             self._conn.executemany(
                 """
                 INSERT INTO messages
@@ -151,12 +177,21 @@ class Store:
                 ON CONFLICT(username, local_id) DO UPDATE SET
                     content=excluded.content,
                     msg_type=excluded.msg_type,
-                    mentioned=excluded.mentioned
+                    mentioned=excluded.mentioned,
+                    sender=excluded.sender,
+                    create_time=excluded.create_time,
+                    sort_seq=excluded.sort_seq,
+                    is_self=excluded.is_self
                 """,
                 payload,
             )
-            self._conn.commit()
-            return self._conn.total_changes - before
+            if checkpoint is not None:
+                username, last_time, unread = checkpoint
+                self._conn.execute(
+                    "UPDATE sessions SET collected_time=?, collected_unread=? WHERE username=?",
+                    (last_time, unread, username),
+                )
+            return self._conn.execute(count_sql, usernames).fetchone()[0] - before
 
     def unhandled(self, username: str = None) -> list:
         """未处理的消息（不含自己发的），按时间正序。"""
@@ -165,32 +200,39 @@ class Store:
         if username:
             sql += " AND username=?"
             args.append(username)
-        sql += " ORDER BY create_time ASC"
+        sql += " ORDER BY create_time ASC, sort_seq ASC, local_id ASC"
         with self._lock:
             rows = self._conn.execute(sql, args).fetchall()
         return [dict(r) for r in rows]
 
-    def incoming(self, username: str = None) -> list:
+    def incoming(self, username: str = None, limit: int = None, exact: bool = False) -> list:
         """对方发来的全部消息（不含自己），按时间正序，**不做任何「已读/已处理」过滤**。
 
         为什么需要它：判定「未读」要用微信自己的 unread 计数去切最后 N 条，
         如果先按 handled_at 过滤，切片窗口就会错位。
         """
-        sql = "SELECT * FROM messages WHERE is_self=0"
+        sql = "SELECT * FROM messages WHERE is_self=0 AND COALESCE(msg_type, '') != '系统消息'"
         args = []
         if username:
             sql += " AND username=?"
             args.append(username)
-        sql += " ORDER BY create_time ASC"
+        if exact:
+            sql += (" AND EXISTS (SELECT 1 FROM unread u WHERE u.username=messages.username"
+                    " AND u.local_id=messages.local_id)")
+        sql += " ORDER BY create_time DESC, sort_seq DESC, local_id DESC"
+        if limit is not None:
+            sql += " LIMIT ?"
+            args.append(limit)
         with self._lock:
             rows = self._conn.execute(sql, args).fetchall()
-        return [dict(r) for r in rows]
+        return [dict(r) for r in reversed(rows)]
 
     def messages_of(self, username: str, limit: int = 50) -> list:
         """某个会话最近的原始消息（含自己发的），新的在后。"""
         with self._lock:
             rows = self._conn.execute(
-                "SELECT * FROM messages WHERE username=? ORDER BY create_time DESC LIMIT ?",
+                "SELECT * FROM messages WHERE username=? "
+                "ORDER BY create_time DESC, sort_seq DESC, local_id DESC LIMIT ?",
                 (username, limit),
             ).fetchall()
         return [dict(r) for r in reversed(rows)]
@@ -260,6 +302,16 @@ class Store:
                 (username,),
             ).fetchone()
         return float(row["t"]) if row and row["t"] else 0.0
+
+    def last_self_key(self, username: str) -> tuple:
+        with self._lock:
+            row = self._conn.execute(
+                "SELECT create_time, sort_seq, local_id FROM messages "
+                "WHERE username=? AND is_self=1 "
+                "ORDER BY create_time DESC, sort_seq DESC, local_id DESC LIMIT 1",
+                (username,),
+            ).fetchone()
+        return tuple(row) if row else (0, 0, 0)
 
     def mark_handled(self, username: str, local_ids: list = None) -> int:
         """标记为已处理。不传 local_ids 则把该会话所有未处理消息都标记掉。"""

@@ -19,6 +19,7 @@
     <button id="btn-quit" title="结束后台程序">退出程序</button>
   </div>
 
+  <div id="data-status" role="status" style="padding:10px 24px;white-space:pre-line;color:var(--muted)"></div>
   <div class="layout" id="cols"></div>
 
   <aside class="drawer" id="drawer" hidden>
@@ -60,6 +61,14 @@ function renderTally() {
 
 function render() {
   renderTally();
+  const status = [];
+  if (state.last_sync) status.push("上次采集：" + new Date(state.last_sync * 1000).toLocaleString());
+  if (state.source_snapshot_at) status.push("数据快照文件时间：" + new Date(state.source_snapshot_at * 1000).toLocaleString());
+  status.push("重新采集读取已有快照；查看新消息前请先重新解密。");
+  if (state.source_lag_seconds > 60) status.push(`快照比原库落后约 ${Math.ceil(state.source_lag_seconds / 60)} 分钟，请重新解密。`);
+  if (state.collect_error) status.push("采集失败，当前显示缓存：" + state.collect_error);
+  if (state.config_error) status.push("配置加载失败，继续使用上次有效配置：" + state.config_error);
+  document.getElementById("data-status").textContent = status.join("\n");
   const cols = document.getElementById("cols");
   const sessions = state.sessions || [];
 
@@ -70,9 +79,9 @@ function render() {
   }
   if (!sessions.length) {
     cols.innerHTML = '<div class="empty" style="grid-column:1/-1">' +
-      '<strong>目前没有未读消息</strong><br>' +
-      '微信里已经读完的会话不会出现在这里。<br>' +
-      '有新消息时点「重新采集」即可刷新。</div>';
+      '<strong>当前没有可展示的未读消息</strong><br>' +
+      '请结合采集状态、快照时间和未显示条数确认。<br>' +
+      '已读、范围外或本机已忽略的会话不会展示。</div>';
     return;
   }
   renderColumns(sessions, cols);
@@ -84,11 +93,8 @@ function applyState(data) {
   wasCollecting = !!state.collecting;
   render();
 
-  if (state.collecting) {
-    if (!pollTimer) pollTimer = setInterval(poll, 2500);
-    return;
-  }
-  if (pollTimer) { clearInterval(pollTimer); pollTimer = null; }
+  if (!pollTimer) pollTimer = setInterval(poll, 2500);
+  if (state.collecting) return;
 
   // 采集刚结束：给一次反馈
   if (wasBusy) {
@@ -96,13 +102,14 @@ function applyState(data) {
       toast("采集失败：" + state.collect_error, true);
     } else {
       const st = state.collect_stats || {};
-      toast(`采集完成：新增 ${st["新增消息"] || 0} 条，跳过非文本 ${st["非文本跳过"] || 0} 条`);
+      toast(`采集完成：新增 ${st["新增消息"] || 0} 条，${st["非文本跳过"] || 0} 条暂未识别正文`);
     }
   }
 }
 
 async function poll() {
-  try { applyState(await api("/api/state")); } catch (e) { /* 网络抖动时忽略 */ }
+  try { applyState(await api("/api/state")); }
+  catch (e) { document.getElementById("data-status").textContent = "连接失败，当前显示上次缓存：" + e.message; }
 }
 
 async function boot() {
@@ -158,6 +165,7 @@ document.getElementById("cols").addEventListener("click", async (ev) => {
 
 /* ---------------- 会话详情：在面板里读，不动企业微信的已读 ---------------- */
 const drawer = document.getElementById("drawer");
+let conversationRequest = 0;
 
 function fmtTime(ts) {
   const d = new Date(ts * 1000);
@@ -166,6 +174,7 @@ function fmtTime(ts) {
 }
 
 async function openConversation(username) {
+  const request = ++conversationRequest;
   drawer.hidden = false;
   const title = document.getElementById("drawer-title");
   const sub = document.getElementById("drawer-sub");
@@ -176,6 +185,7 @@ async function openConversation(username) {
 
   try {
     const data = await api("/api/conversation?username=" + encodeURIComponent(username));
+    if (request !== conversationRequest) return;
     title.textContent = data.name;
     sub.textContent = data.is_group ? "群聊" : "私聊";
     if (!data.messages.length) {
@@ -192,12 +202,13 @@ async function openConversation(username) {
     }).join("");
     body.scrollTop = body.scrollHeight;
   } catch (e) {
+    if (request !== conversationRequest) return;
     title.textContent = "加载失败";
     sub.textContent = e.message;
   }
 }
 
-function closeDrawer() { drawer.hidden = true; }
+function closeDrawer() { ++conversationRequest; drawer.hidden = true; }
 
 document.getElementById("drawer-close").addEventListener("click", closeDrawer);
 document.addEventListener("keydown", (ev) => {
@@ -206,11 +217,13 @@ document.addEventListener("keydown", (ev) => {
 
 document.getElementById("btn-quit").addEventListener("click", async () => {
   if (!confirm("确定要结束后台程序吗？面板会停止采集。")) return;
-  try { await api("/api/quit", {}); } catch (e) { /* 服务已关闭属正常 */ }
+  try { await api("/api/quit", {}); }
+  catch (e) { toast("退出请求失败：" + e.message, true); return; }
+  clearInterval(pollTimer);
   document.body.innerHTML =
     '<div style="padding:80px 20px;text-align:center;color:#8b93a3;font-family:inherit">' +
-    '<h2 style="color:#e6e9ef;font-size:18px">程序已退出</h2>' +
-    '<p>后台进程已结束，可以直接关闭这个窗口。</p></div>';
+    '<h2 style="color:#334155;font-size:18px">正在退出程序</h2>' +
+    '<p>退出指令已收到，采集结束后会释放资源。可以关闭这个窗口。</p></div>';
 });
 
 playIntro();

@@ -346,6 +346,12 @@ class Scorer:
         context_sum = sum(s.delta for s in context_signals)
         content_part = content_sum * float(weights.get("content", 1.0))
         context_part = context_sum * float(weights.get("context", 1.0))
+        for group, weight in ((content_signals, float(weights.get("content", 1.0))),
+                              (context_signals, float(weights.get("context", 1.0)))):
+            for signal in group:
+                signal.delta *= weight
+                if weight != 1:
+                    signal.note = (signal.note + f" · 权重 ×{weight:g}").strip(" ·")
 
         sla = self._sla_minutes(spec, msg.is_group)
         urgency = self._urgency_signal(msg, sla, now) * float(weights.get("urgency", 1.0))
@@ -379,6 +385,8 @@ class Scorer:
         if raw > 100.0:
             signals.append(Signal("总分封顶", round(100.0 - raw, 1),
                                   f"原始 {raw:.0f}，上限 100", kind="cap"))
+        elif raw < 0:
+            signals.append(Signal("总分下限", round(-raw, 1), "最低为 0", kind="cap"))
 
         total = max(0.0, min(100.0, raw))
 
@@ -427,7 +435,7 @@ class Scorer:
         top_msg, top_score = max(scored, key=lambda pair: pair[1].total)
         # 排序用最高分那条，但预览用最新一条：概览要回答的是
         # 「这个会话最新说了什么」，而不是「哪条分数最高」。
-        latest_msg, _ = max(scored, key=lambda pair: float(pair[0].create_time or 0))
+        latest_msg, _ = max(reversed(scored), key=lambda pair: float(pair[0].create_time or 0))
         counts = {}
         for _, s in scored:
             counts[s.tier] = counts.get(s.tier, 0) + 1
@@ -439,7 +447,7 @@ class Scorer:
             unread=len(scored),
             top_message=top_score,
             counts=counts,
-            preview=(latest_msg.content or "").replace("\n", " ")[:60],
+            preview=(latest_msg.content or f"[{latest_msg.msg_type}，暂未识别正文]").replace("\n", " ")[:60],
             last_time=max(float(m.create_time or 0) for m, _ in scored),
         )
 

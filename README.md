@@ -107,7 +107,7 @@ python -m wecom_triage digest --db-dir tools\wecom-decrypt\wxwork_decrypted
 
 ## 界面
 
-启动时会有一段约 1.5 秒的开场动画：
+启动时会有一段约 2 秒的开场动画——只有一行 *For better communication*，字母从左到右逐个浮现：
 
 ![开场动画](docs/screenshots/intro.png)
 

@@ -6,8 +6,11 @@
 import copy
 import json
 import os
+import math
+import re
+import tempfile
 
-CONFIG_VERSION = 1
+CONFIG_VERSION = 2
 
 # 敏感度预设：一键决定分级阈值，避免让用户直接理解「阈值」这种抽象概念。
 SENSITIVITY_PRESETS = {
@@ -60,7 +63,7 @@ DEFAULT_CONFIG = {
         "mention_me": 40,           # 群里 @我
         "reply_to_me": 30,          # 回复/引用我
         "question": 15,             # 群里的问句（比私聊问句值钱）
-        "mention_only": False,      # True = 只保留 @我/回复我，普通发言直接不进列表
+        "mention_only": False,      # True = 只保留 @我；尚未解析引用/回复关系
         # 没被点名的群消息，最高只列到 P1 以下。群聊默认不该打扰人：
         # 否则关键词 + 连续未回的加成会让一个热闹的群把所有私聊都压下去。
         "cap_without_mention": True,
@@ -171,8 +174,16 @@ def merge(base: dict, override: dict) -> dict:
 
 def normalize(raw: dict) -> dict:
     """补齐默认值并套用敏感度预设。"""
+    if not isinstance(raw, dict):
+        raise ConfigError("配置必须是对象")
     cfg = _deep_merge(DEFAULT_CONFIG, raw or {})
+    # v1 的 labels 是局部覆盖；v2 保存完整集合，删除默认标签也应持久生效。
+    if raw.get("version") == CONFIG_VERSION and "labels" in raw:
+        cfg["labels"] = copy.deepcopy(raw["labels"])
+    cfg["version"] = CONFIG_VERSION
     preset_name = cfg.get("sensitivity") or "balanced"
+    if not isinstance(preset_name, str):
+        raise ConfigError("sensitivity 必须是字符串")
     preset = SENSITIVITY_PRESETS.get(preset_name)
     if preset is None:
         raise ConfigError(f"未知的 sensitivity: {preset_name!r}（可选 {list(SENSITIVITY_PRESETS)}）")
@@ -183,8 +194,83 @@ def normalize(raw: dict) -> dict:
     return cfg
 
 
+def build_update(current: dict, body: dict) -> dict:
+    """预览和保存使用同一协议：默认局部修改，表单显式提交 replace。"""
+    raw = body.get("config")
+    if not isinstance(raw, dict):
+        raise ConfigError("缺少 config 对象")
+    mode = body.get("mode", "patch")
+    if mode not in ("patch", "replace"):
+        raise ConfigError("mode 必须是 patch 或 replace")
+    if mode == "replace":
+        raw = dict(raw, version=CONFIG_VERSION)
+    else:
+        merged = merge(current, raw)
+        for name in ("assignments", "tag_mapping"):
+            if name in raw:
+                merged[name] = copy.deepcopy(raw[name])
+        if "sensitivity" in raw and "tiers" not in raw:
+            merged.pop("tiers", None)
+        raw = merged
+    return normalize(raw)
+
+
 def validate(cfg: dict) -> None:
     """校验会影响排序正确性的字段，避免算出荒谬结果。"""
+    def number(value, path, lo=None, hi=None):
+        if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value):
+            raise ConfigError(f"{path} 必须是有限数值")
+        if (lo is not None and value < lo) or (hi is not None and value > hi):
+            raise ConfigError(f"{path} 超出允许范围")
+
+    def shape(value, template, path="config"):
+        if isinstance(template, dict):
+            if not isinstance(value, dict):
+                raise ConfigError(f"{path} 必须是对象")
+            for key, default in template.items():
+                if key in value:
+                    shape(value[key], default, f"{path}.{key}")
+        elif isinstance(template, bool):
+            if not isinstance(value, bool):
+                raise ConfigError(f"{path} 必须是布尔值")
+        elif isinstance(template, (int, float)):
+            number(value, path)
+        elif isinstance(template, str):
+            if not isinstance(value, str):
+                raise ConfigError(f"{path} 必须是字符串")
+        elif isinstance(template, list) and not isinstance(value, list):
+            raise ConfigError(f"{path} 必须是数组")
+
+    shape(cfg, DEFAULT_CONFIG)
+    for name in ("contacts", "groups", "exclude"):
+        if any(not isinstance(v, str) for v in cfg["scope"][name]):
+            raise ConfigError(f"scope.{name} 必须是字符串数组")
+    number(cfg["scope"]["backfill_days"], "scope.backfill_days", 0)
+    for key, value in cfg["weights"].items():
+        number(value, f"weights.{key}", 0, 100)
+    for name in ("group_defaults", "signals", "urgency", "staleness"):
+        for key, value in cfg[name].items():
+            if key in DEFAULT_CONFIG[name] and isinstance(DEFAULT_CONFIG[name][key], (int, float)) and not isinstance(DEFAULT_CONFIG[name][key], bool):
+                number(value, f"{name}.{key}", 0)
+    number(cfg["signals"]["already_replied_factor"], "signals.already_replied_factor", 0, 1)
+    number(cfg["urgency"]["start_at"], "urgency.start_at", 0, 1)
+    if cfg["group_defaults"]["sla_minutes"] <= 0:
+        raise ConfigError("group_defaults.sla_minutes 必须大于 0")
+    number(cfg["group_defaults"]["base"], "group_defaults.base", 0, 100)
+    for name in ("boost", "suppress"):
+        for item in cfg["keywords"][name]:
+            if not isinstance(item, dict) or not isinstance(item.get("w"), str) or not item["w"].strip():
+                raise ConfigError(f"keywords.{name} 必须包含非空 w 和数值 d")
+            number(item.get("d"), f"keywords.{name}.d", -100, 100)
+    number(cfg["keywords"]["max_boost"], "keywords.max_boost", 0)
+    number(cfg["keywords"]["max_suppress"], "keywords.max_suppress", hi=0)
+    for key, value in cfg["msg_type_bonus"].items():
+        number(value, f"msg_type_bonus.{key}", -100, 100)
+    for key in ("from", "to"):
+        if not re.fullmatch(r"(?:[01]\d|2[0-3]):[0-5]\d", cfg["quiet_hours"][key]):
+            raise ConfigError(f"quiet_hours.{key} 必须是 HH:MM 时间")
+    if any(not isinstance(v, str) for v in cfg["quiet_hours"]["except_labels"]):
+        raise ConfigError("quiet_hours.except_labels 必须是字符串数组")
     tiers = cfg.get("tiers") or {}
     try:
         p0, p1, p2 = float(tiers["p0"]), float(tiers["p1"]), float(tiers["p2"])
@@ -197,12 +283,20 @@ def validate(cfg: dict) -> None:
             raise ConfigError(f"{name} 阈值必须在 0-100 之间，当前 {tier}")
 
     for label, spec in (cfg.get("labels") or {}).items():
+        if not isinstance(label, str) or not label.strip():
+            raise ConfigError("标签名不能为空")
         if not isinstance(spec, dict):
             raise ConfigError(f"标签 {label!r} 的配置必须是对象")
         base = spec.get("base", 50)
+        number(base, f"labels.{label}.base", 0, 100)
         if not 0 <= float(base) <= 100:
             raise ConfigError(f"标签 {label!r} 的 base 必须在 0-100 之间")
         sla = spec.get("sla_minutes", 240)
+        number(sla, f"labels.{label}.sla_minutes")
+        if "muted" in spec and not isinstance(spec["muted"], bool):
+            raise ConfigError(f"标签 {label!r} 的 muted 必须是布尔值")
+        if spec.get("notify", "normal") not in ("always", "normal", "silent"):
+            raise ConfigError(f"标签 {label!r} 的 notify 无效")
         if float(sla) <= 0:
             raise ConfigError(f"标签 {label!r} 的 sla_minutes 必须大于 0")
 
@@ -212,6 +306,10 @@ def validate(cfg: dict) -> None:
     default_label = cfg.get("default_label")
     if default_label not in (cfg.get("labels") or {}):
         raise ConfigError(f"default_label {default_label!r} 不在 labels 中")
+    for name in ("assignments", "tag_mapping"):
+        if any(not isinstance(v, str) or v not in cfg["labels"] for v in cfg[name].values()):
+            raise ConfigError(f"{name} 引用了不存在的标签")
+    # v1 的例外标签允许保留未知名称；前端删除/重命名时同步更新引用。
 
 
 def load(path: str) -> dict:
@@ -231,7 +329,16 @@ def save(cfg: dict, path: str) -> None:
     """原子写入：先写临时文件再替换，避免写坏配置。"""
     directory = os.path.dirname(os.path.abspath(path))
     os.makedirs(directory, exist_ok=True)
-    tmp = path + ".tmp"
-    with open(tmp, "w", encoding="utf-8") as f:
-        json.dump(cfg, f, ensure_ascii=False, indent=2)
-    os.replace(tmp, path)
+    validate(cfg)
+    tmp = None
+    try:
+        with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=directory,
+                                         prefix=".triage-", suffix=".tmp", delete=False) as f:
+            tmp = f.name
+            json.dump(cfg, f, ensure_ascii=False, indent=2, allow_nan=False)
+            f.flush()
+            os.fsync(f.fileno())
+        os.replace(tmp, path)
+    finally:
+        if tmp and os.path.exists(tmp):
+            os.unlink(tmp)

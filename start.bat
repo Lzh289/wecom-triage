@@ -17,8 +17,8 @@ echo.
 
 REM 1) prefer a local venv if the user made one
 set "PY="
-if exist ".venv\Scripts\python.exe" set "PY=.venv\Scripts\python.exe"
-if not defined PY if exist ".venv\bin\python.exe" set "PY=.venv\bin\python.exe"
+if exist ".venv\Scripts\python.exe" set "PY=%~dp0.venv\Scripts\python.exe"
+if not defined PY if exist ".venv\bin\python.exe" set "PY=%~dp0.venv\bin\python.exe"
 
 REM 2) otherwise the py launcher
 if not defined PY (

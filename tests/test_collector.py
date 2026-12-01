@@ -204,7 +204,7 @@ class TestCollector(StoreCase):
         stats = self._collector(src).sync()
         self.assertEqual(stats["非文本跳过"], 2)
         self.assertEqual(stats["跳过类型"]["语音"], 1)
-        self.assertEqual(len(self.store.unhandled()), 1)
+        self.assertEqual(len(self.store.unhandled()), 3)
 
     def test_scope_excludes(self):
         src = FakeSource(sessions=[session(name="广告群", is_group=True)],

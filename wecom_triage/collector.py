@@ -4,15 +4,14 @@
 1. 只读：不发送、不抢焦点、不驱动 UI。
 2. 增量：只有 `last_time` 变过的会话才去拉消息，避免每轮全量扫库。
 3. 可测：`source` 是鸭子类型的，测试里传假对象即可，不需要真的微信。
-4. 诚实计数：非文本消息（语音/图片/表情）现在读不了，但要**统计数量**，
-   这样前端才能说「另有 3 条语音暂未识别」，而不是假装它们不存在。
+4. 非文本也保留元数据和占位，先确定未读窗口，再评分。
 """
 import logging
 import time
 
 log = logging.getLogger(__name__)
 
-# 目前只处理文本类消息。语音/图片/表情等属于高级功能，先记录数量不落地。
+# 非文本也保存元数据，用于正确确定未读窗口；目前不识别其正文。
 # 企业微信的 content_type=2 是「富文本」，正文我们已经从 protobuf 里解析出来了，
 # 所以也算文本（去完 HTML 标签后就是普通文字）。
 TEXT_TYPES = ("文本", "富文本")
@@ -30,6 +29,18 @@ def is_official_account(username: str) -> bool:
     if not username:
         return False
     return username.startswith("gh_") or username in _INTERNAL_SESSIONS
+
+
+def in_scope(session: dict, cfg: dict) -> bool:
+    scope = cfg.get("scope") or {}
+    name, username = session.get("name") or "", session.get("username") or ""
+    exclude = scope.get("exclude") or []
+    if name in exclude or username in exclude:
+        return False
+    if scope.get("exclude_official_accounts", True) and is_official_account(username):
+        return False
+    allowed = scope.get("groups" if session.get("is_group") else "contacts") or []
+    return "*" in allowed or name in allowed or username in allowed
 
 
 def strip_group_prefix(text: str, sender: str = "") -> str:
@@ -77,19 +88,7 @@ class Collector:
 
     # ---------------- 范围过滤 ----------------
     def in_scope(self, session: dict) -> bool:
-        scope = self.cfg.get("scope") or {}
-        name = session.get("name") or ""
-        username = session.get("username") or ""
-        exclude = scope.get("exclude") or []
-        if name in exclude or username in exclude:
-            return False
-        if scope.get("exclude_official_accounts", True) and is_official_account(username):
-            return False
-        allowed = scope.get("groups") if session.get("is_group") else scope.get("contacts")
-        allowed = allowed or []
-        if "*" in allowed:
-            return True
-        return name in allowed or username in allowed
+        return in_scope(session, self.cfg)
 
     # ---------------- 单行归一化 ----------------
     def normalize(self, row: dict, session: dict) -> dict:
@@ -127,7 +126,7 @@ class Collector:
 
     # ---------------- 主流程 ----------------
     def sync(self, session_limit: int = 500, per_session: int = 300,
-             force: bool = False) -> dict:
+             force: bool = False, stop_event=None) -> dict:
         stats = {
             "会话扫描": 0, "会话更新": 0, "新增消息": 0,
             "非文本跳过": 0, "自己发送": 0, "跳过类型": {},
@@ -141,15 +140,24 @@ class Collector:
         self.store.set_meta("self_nickname", self.self_nickname)
 
         sessions = self.source.sessions(limit=session_limit)
+        known_sessions = {s["username"] for s in self.store.sessions()}
+        cutoff = max((float(s.get("last_time") or 0) for s in sessions),
+                     default=time.time()) - self.cfg["scope"]["backfill_days"] * 86400
         for session in sessions:
+            if stop_event is not None and stop_event.is_set():
+                return stats
             if not self.in_scope(session):
+                if session["username"] in known_sessions:
+                    self.store.upsert_session(**{key: session[key] for key in
+                                                ("username", "name", "is_group", "unread", "last_time")})
                 continue
             stats["会话扫描"] += 1
             username = session["username"]
 
-            # 必须先读旧的 last_time，再写新的：顺序反了会导致每轮都被
-            # 判定为「无变化」而永远拉不到消息（这个 bug 被单测抓到过）。
-            known = self.store.session_last_time(username)
+            # 成功采集检查点独立于会话显示时间；失败/空结果不会推进。
+            known, known_unread = self.store.collection_checkpoint(username)
+            last_time = float(session.get("last_time") or 0)
+            unread = max(0, int(session.get("unread") or 0))
 
             self.store.upsert_session(
                 username=username,
@@ -159,32 +167,51 @@ class Collector:
                 last_time=float(session.get("last_time") or 0),
             )
 
-            if not force and known and float(session.get("last_time") or 0) <= known:
+            if not force and known is not None and last_time == known and unread <= (known_unread or 0):
                 continue          # 这个会话没有新动静，跳过拉取
 
-            rows = self.source.messages(username, limit=per_session)
+            # unread 包含非文本；同时可能夹着自己的消息，扩展读取直到覆盖未读。
+            limit = max(1, per_session, unread)
+            while True:
+                rows = self.source.messages(username, limit=limit)
+                batch = [self.normalize(row, session) for row in rows]
+                if (sum(not item["is_self"] and item["msg_type"] != "系统消息" for item in batch) >= unread
+                        or len(rows) < limit):
+                    break
+                if stop_event is not None and stop_event.is_set():
+                    return stats
+                limit *= 2
             if not rows:
                 continue
 
-            batch, skipped_here = [], 0
-            for row in rows:
-                item = self.normalize(row, session)
+            # 回填范围只限制历史上下文，未读窗口无论多旧都保留。
+            batch.sort(key=lambda m: (m["create_time"], m["sort_seq"], m["local_id"]), reverse=True)
+            kept, incoming_count = [], 0
+            for item in batch:
+                if not item["is_self"] and item["msg_type"] != "系统消息":
+                    incoming_count += 1
+                if item["create_time"] >= cutoff or incoming_count <= unread:
+                    kept.append(item)
+            batch = kept
+            for item in batch:
                 if item["is_self"]:
                     stats["自己发送"] += 1
-                    batch.append(item)        # 自己发的要存，用于判断「我已回过」
                     continue
                 if not item["_is_text"]:
                     stats["非文本跳过"] += 1
-                    skipped_here += 1
                     t = item["msg_type"]
                     stats["跳过类型"][t] = stats["跳过类型"].get(t, 0) + 1
-                    continue
-                batch.append(item)
 
-            changed = self.store.upsert_messages(batch)
+            # 源快照可能只更新了会话库，消息库还不完整；下轮仍需重试。
+            complete = incoming_count >= unread
+            checkpoint = (username, last_time, unread) if complete else None
+            changed = self.store.upsert_messages(batch, checkpoint=checkpoint)
             stats["新增消息"] += changed
-            if changed or skipped_here:
+            if batch:
                 stats["会话更新"] += 1
+
+        if len(sessions) < session_limit:
+            self.store.finish_session_scan([s["username"] for s in sessions])
 
         # 未读清单：精确模式下每次整体重建，保证和微信当前状态一致。
         # 区分「读不到」和「本来就是空的」——全读完了也是有效结果，不能因此回退。
@@ -214,4 +241,10 @@ class Collector:
             stats["联系人标签"] = self.store.replace_contact_tags(tags)
 
         self.store.set_meta("last_sync", time.time())
+        data_dir = getattr(self.source, "_data_dir", "")
+        if data_dir:
+            self.store.set_meta("source_db_dir", data_dir)
+        freshness = getattr(self.source, "freshness", None)
+        if callable(freshness):
+            self.store.set_meta("source_snapshot_at", freshness()["snapshot_at"])
         return stats

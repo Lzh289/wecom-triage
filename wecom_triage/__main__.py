@@ -127,8 +127,9 @@ def cmd_sessions(args) -> int:
 
 def cmd_collect(args) -> int:
     cfg = _load_cfg(args.config)
-    source = open_source(db_dir=args.db_dir)
     store = _open_store(args.db)
+    source = open_source(db_dir=args.db_dir or os.environ.get("WECOM_DB_DIR")
+                         or store.get_meta("source_db_dir"))
     try:
         stats = Collector(source, store, cfg).sync(
             session_limit=args.session_limit,
@@ -154,8 +155,9 @@ def cmd_collect(args) -> int:
 
 def cmd_digest(args) -> int:
     cfg = _load_cfg(args.config)
-    source = open_source(db_dir=args.db_dir)
     store = _open_store(args.db)
+    source = open_source(db_dir=args.db_dir or os.environ.get("WECOM_DB_DIR")
+                         or store.get_meta("source_db_dir"))
     try:
         if not args.no_collect:
             try:

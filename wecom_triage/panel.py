@@ -9,6 +9,8 @@
 3. 端口被占时自动往后找可用端口，不会因为 8765 被占就启动失败。
 """
 import os
+import logging
+import shutil
 import socket
 import subprocess
 import sys
@@ -64,6 +66,7 @@ def _unused_collect_once(store, cfg) -> None:
 
 def main(argv=None) -> int:
     import argparse
+    logging.basicConfig(level=logging.INFO, format="%(asctime)s [%(levelname)s] %(message)s")
 
     for stream in (sys.stdout, sys.stderr):
         try:
@@ -95,6 +98,7 @@ def main(argv=None) -> int:
     httpd = None
     browser = None
     profile_dir = None
+    app = None
     try:
         # ---------------- 先起服务，窗口立刻能开 ----------------
         # 全量采集实测要 1 分多钟，绝不能让人对着空窗口等：
@@ -165,7 +169,11 @@ def main(argv=None) -> int:
                     browser.kill()
                 except Exception:
                     pass
+        if app is not None:
+            app.close()
         store.close()
+        if profile_dir:
+            shutil.rmtree(profile_dir, ignore_errors=True)
     return 0
 
 

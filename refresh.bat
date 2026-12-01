@@ -17,8 +17,8 @@ echo.
 
 REM ---- find python (same rules as start.bat) ----
 set "PY="
-if exist ".venv\Scripts\python.exe" set "PY=.venv\Scripts\python.exe"
-if not defined PY if exist ".venv\bin\python.exe" set "PY=.venv\bin\python.exe"
+if exist ".venv\Scripts\python.exe" set "PY=%~dp0.venv\Scripts\python.exe"
+if not defined PY if exist ".venv\bin\python.exe" set "PY=%~dp0.venv\bin\python.exe"
 if not defined PY (
     where py >nul 2>nul
     if not errorlevel 1 for /f "delims=" %%i in ('py -3 -c "import sys;print(sys.executable)" 2^>nul') do set "PY=%%i"

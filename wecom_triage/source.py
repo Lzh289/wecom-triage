@@ -23,6 +23,7 @@ import logging
 import os
 import re
 import sqlite3
+from pathlib import Path
 
 class SourceError(RuntimeError):
     """读取企业微信数据失败（找不到库 / 还没解密 / 结构不符）。"""
@@ -155,8 +156,13 @@ def find_data_dirs(root: str) -> list:
 
 
 def resolve_db_dir(db_dir: str = None) -> str:
-    candidates = [os.path.expanduser(db_dir)] if db_dir else \
-        [os.path.expanduser(p) for p in DEFAULT_ROOTS]
+    db_dir = db_dir or os.environ.get("WECOM_DB_DIR")
+    tool_dir = os.environ.get("WECOM_TOOL_DIR", r"tools\wecom-decrypt")
+    candidates = [os.path.expanduser(db_dir)] if db_dir else [
+        os.path.join(tool_dir, "wxwork_decrypted"),
+        os.path.join(os.getcwd(), "wxwork_decrypted"),
+        *[os.path.expanduser(p) for p in DEFAULT_ROOTS],
+    ]
     for root in candidates:
         if find_data_dirs(root):
             return root
@@ -209,7 +215,7 @@ class WeComSource:
                     "企微用的是 wxSQLite3 AES-128，现成工具可以处理：\n"
                     "  1) python find_wxwork_keys.py   （需企业微信保持登录运行）\n"
                     "  2) python decrypt_wxwork_db.py\n"
-                    "然后：python -m wecom_triage sessions --source wecom --db-dir <解密后的目录>\n"
+                    "然后：python -m wecom_triage sessions --db-dir <解密后的目录>\n"
                     f"仍在加密的库：{'、'.join(encrypted)}"
                 )
             self._load_names()
@@ -254,9 +260,19 @@ class WeComSource:
     def _path(self, name: str) -> str:
         return os.path.join(self._data_dir, name)
 
+    def freshness(self) -> dict:
+        if not self._data_dir:
+            return {"snapshot_at": 0, "lag_seconds": 0}
+        try:
+            timestamp = min(os.path.getmtime(self._path(name))
+                            for name in ("session.db", "message.db"))
+        except OSError:
+            timestamp = 0
+        return {"snapshot_at": timestamp, "lag_seconds": self._stale_seconds()}
+
     def _con(self, name: str):
         self.connect()
-        conn = sqlite3.connect(f"file:{self._path(name)}?mode=ro", uri=True)
+        conn = sqlite3.connect(Path(self._path(name)).resolve().as_uri() + "?mode=ro", uri=True)
         conn.text_factory = lambda b: b.decode("utf-8", "ignore")
         conn.row_factory = sqlite3.Row
         return conn
@@ -316,7 +332,8 @@ class WeComSource:
                           "SELECT conversation_id, unread_count FROM unread_conversation_table")}
             rows = conn.execute(
                 "SELECT id, name, last_message_time FROM conversation_table "
-                "ORDER BY last_message_time DESC LIMIT ?", (limit,)
+                "WHERE id LIKE 'S:%' OR id LIKE 'R:%' "
+                "ORDER BY last_message_time DESC, id LIMIT ?", (limit,)
             ).fetchall()
         finally:
             conn.close()
@@ -347,7 +364,7 @@ class WeComSource:
             rows = conn.execute(
                 "SELECT message_id, sequence, sender_id, content_type, send_time, content "
                 "FROM message_table WHERE conversation_id=? "
-                "ORDER BY sequence DESC LIMIT ?", (conversation_id, limit)
+                "ORDER BY send_time DESC, sequence DESC, message_id DESC LIMIT ?", (conversation_id, limit)
             ).fetchall()
         finally:
             conn.close()
@@ -359,8 +376,6 @@ class WeComSource:
             text = decode_content(r["content"], ctype)
             sender_id = str(r["sender_id"] or "")
             mtype = _TYPES.get(ctype, "系统消息" if ctype >= 1000 else "其他")
-            if not text and mtype not in ("系统消息",):
-                mtype = "其他"
             out.append({
                 "local_id": int(r["message_id"] or 0),
                 "type": mtype,
