@@ -1,0 +1,30 @@
+# ---- Python ----
+.venv/
+__pycache__/
+*.py[cod]
+*.egg-info/
+build/
+dist/
+
+# ---- 运行产物 ----
+triage.json
+# 缓存的企业微信消息（绝对不要提交！）
+wecom_triage.db
+*.db
+*.db-wal
+*.db-shm
+logs/
+*.log
+
+# ---- 解密工具与解密后的明文库（含真实聊天记录，绝不能提交）----
+wecom-decrypt-tools/
+wxwork_decrypted/
+*.keys.json
+
+# ---- 其他 ----
+.tmpdemo/
+.tmpshot/
+*.tmp
+.idea/
+.vscode/
+.DS_Store

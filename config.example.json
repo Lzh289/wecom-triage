@@ -1,0 +1,166 @@
+{
+  "version": 1,
+  "onboarding": {
+    "completed": false
+  },
+  "scope": {
+    "contacts": [
+      "*"
+    ],
+    "groups": [
+      "*"
+    ],
+    "backfill_days": 7,
+    "exclude": [],
+    "exclude_official_accounts": true
+  },
+  "labels": {
+    "家人": {
+      "base": 85,
+      "sla_minutes": 60,
+      "notify": "always"
+    },
+    "老板": {
+      "base": 95,
+      "sla_minutes": 15,
+      "notify": "always"
+    },
+    "客户": {
+      "base": 80,
+      "sla_minutes": 120,
+      "notify": "normal"
+    },
+    "朋友": {
+      "base": 65,
+      "sla_minutes": 240,
+      "notify": "normal"
+    },
+    "同事": {
+      "base": 55,
+      "sla_minutes": 480,
+      "notify": "silent"
+    },
+    "路人": {
+      "base": 20,
+      "sla_minutes": 2880,
+      "notify": "silent"
+    }
+  },
+  "default_label": "同事",
+  "assignments": {},
+  "tag_mapping": {},
+  "group_defaults": {
+    "base": 25,
+    "sla_minutes": 240,
+    "notify": "silent",
+    "mention_me": 40,
+    "reply_to_me": 30,
+    "question": 15,
+    "mention_only": false,
+    "cap_without_mention": true
+  },
+  "weights": {
+    "identity_scale": 0.6,
+    "content": 1.0,
+    "context": 1.0,
+    "urgency": 1.0
+  },
+  "keywords": {
+    "max_boost": 40,
+    "max_suppress": -40,
+    "boost": [
+      {
+        "w": "急",
+        "d": 25
+      },
+      {
+        "w": "马上",
+        "d": 20
+      },
+      {
+        "w": "今天",
+        "d": 15
+      },
+      {
+        "w": "截止",
+        "d": 20
+      },
+      {
+        "w": "合同",
+        "d": 20
+      },
+      {
+        "w": "付款",
+        "d": 20
+      },
+      {
+        "w": "转账",
+        "d": 15
+      },
+      {
+        "w": "帮我",
+        "d": 15
+      },
+      {
+        "w": "在吗",
+        "d": 10
+      }
+    ],
+    "suppress": [
+      {
+        "w": "收到",
+        "d": -20
+      },
+      {
+        "w": "好的",
+        "d": -15
+      },
+      {
+        "w": "哈哈",
+        "d": -15
+      },
+      {
+        "w": "[动画表情]",
+        "d": -20
+      }
+    ]
+  },
+  "msg_type_bonus": {
+    "文件/链接/卡片": 15,
+    "位置": 10,
+    "图片": 10,
+    "语音": 5,
+    "视频": 5
+  },
+  "signals": {
+    "question": 10,
+    "private_bonus": 8,
+    "already_replied_factor": 0.5,
+    "unanswered_streak": 8,
+    "unanswered_streak_cap": 24
+  },
+  "urgency": {
+    "start_at": 0.5,
+    "max": 30
+  },
+  "quiet_hours": {
+    "enabled": true,
+    "from": "22:30",
+    "to": "08:00",
+    "except_labels": [
+      "家人"
+    ]
+  },
+  "staleness": {
+    "enabled": true,
+    "days": 3,
+    "penalty_per_day": 8,
+    "max_penalty": 32
+  },
+  "sensitivity": "balanced",
+  "tiers": {
+    "p0": 80,
+    "p1": 60,
+    "p2": 40
+  }
+}

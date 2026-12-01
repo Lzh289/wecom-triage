@@ -1,0 +1,362 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>设置 · 企业微信未读概览</title>
+<link rel="stylesheet" href="/style.css">
+</head>
+<body>
+  <div class="topbar">
+    <div class="brand">
+      <h1>设置</h1>
+      <div class="tagline">For better communication</div>
+    </div>
+    <div class="spacer"></div>
+    <a href="/"><button>返回概览</button></a>
+  </div>
+
+  <div class="setup-layout">
+    <div id="form"></div>
+    <div class="setup-preview">
+      <div class="preview-title">
+        <h2>实时预览</h2>
+        <span class="live">LIVE</span>
+        <span class="msg" id="pv-msg"></span>
+      </div>
+      <div id="preview"></div>
+    </div>
+  </div>
+
+  <div class="form-footer">
+    <button class="primary" id="btn-save">保存并应用</button>
+    <a href="/" id="btn-cancel"><button>取消</button></a>
+    <span class="msg" id="save-msg"></span>
+  </div>
+
+  <div class="toast" id="toast"></div>
+
+<script src="/common.js"></script>
+<script>
+let state = null;        // 服务端快照
+let assignments = {};    // username -> 标签
+let labelRows = [];      // [{name, base, sla, muted}]
+const IS_FIRST = new URLSearchParams(location.search).get("first") === "1";
+
+const WELCOME = `
+  <div class="banner">
+    <div class="icon">👋</div>
+    <div>
+      <h3>先花一分钟，把「谁更重要」定下来</h3>
+      <p>这个程序不猜重要性 —— 它完全按你在这里设的规则排序。
+         右侧是用你<strong>自己的真实未读消息</strong>实时算出来的效果，边改边看。</p>
+      <div class="steps">
+        <span>① 给会话分标签</span><span>② 调基础分和回复时限</span><span>③ 完成</span>
+      </div>
+    </div>
+  </div>`;
+
+/* ---------------- 表单构建 ---------------- */
+function renderLabels() {
+  const rows = labelRows.map((r, i) => `
+    <tr>
+      <td><input type="text" data-lb="name" data-i="${i}" value="${esc(r.name)}"></td>
+      <td><input type="number" data-lb="base" data-i="${i}" value="${r.base}" min="0" max="100"></td>
+      <td><input type="number" data-lb="sla" data-i="${i}" value="${r.sla}" min="1"></td>
+      <td style="text-align:center"><input type="checkbox" data-lb="muted" data-i="${i}" ${r.muted ? "checked" : ""}></td>
+      <td><button class="del" data-del-label="${i}" title="删除">✕</button></td>
+    </tr>`).join("");
+  document.getElementById("label-rows").innerHTML = rows;
+  renderAssignments();
+}
+
+function renderAssignments() {
+  const names = labelRows.map(r => r.name).filter(Boolean);
+  const opts = (sel) => names.map(n =>
+    `<option ${n === sel ? "selected" : ""}>${esc(n)}</option>`).join("");
+  const list = (state.known_sessions || []);
+  const extra = Object.keys(assignments)
+    .filter(k => !list.some(s => s.username === k || s.name === k))
+    .map(k => ({ username: k, name: k, is_group: false, tags: [] }));
+  const all = [...list, ...extra];
+
+  document.getElementById("assign-rows").innerHTML = all.map(s => {
+    // 分配按 username 存（昵称会改，wxid 不会）；旧配置按名字存的也兼容读取
+    const current = assignments[s.username] ?? assignments[s.name] ?? "";
+    const tags = (s.tags || []).join("、");
+    return `<tr>
+      <td>${esc(s.name)}${s.is_group ? ' <span style="color:var(--muted);font-size:11px">群</span>' : ""}</td>
+      <td style="color:var(--muted);font-size:12px">${tags ? esc(tags) : "—"}</td>
+      <td><select data-assign="${esc(s.username)}" style="width:100%">
+        <option value="">（默认）</option>${opts(current)}
+      </select></td>
+    </tr>`;
+  }).join("") || `<tr><td colspan="3" style="color:var(--muted)">还没有采集到任何会话</td></tr>`;
+}
+
+function buildForm(cfg) {
+  labelRows = Object.entries(cfg.labels || {}).map(([name, s]) => ({
+    name, base: s.base ?? 50, sla: s.sla_minutes ?? 240, muted: !!s.muted
+  }));
+  assignments = { ...(cfg.assignments || {}) };
+
+  const q = cfg.quiet_hours || {};
+  const g = cfg.group_defaults || {};
+  const kw = cfg.keywords || {};
+  const boost = (kw.boost || []).map(x => `${x.w} ${x.d}`).join("\n");
+  const suppress = (kw.suppress || []).map(x => `${x.w} ${x.d}`).join("\n");
+
+  document.getElementById("form").innerHTML = (IS_FIRST ? WELCOME : "") + `
+    <div class="section">
+      <h2>① 打扰节奏</h2>
+      <p class="hint">决定「多容易被提醒」。这是最省事的一个选项，改它就能整体调节噪音量。</p>
+      <label class="field"><span>敏感度</span>
+        <select id="f-sensitivity">
+          <option value="strict"   ${cfg.sensitivity === "strict" ? "selected" : ""}>严格（只提醒最急的）</option>
+          <option value="balanced" ${cfg.sensitivity === "balanced" ? "selected" : ""}>平衡（推荐）</option>
+          <option value="loose"    ${cfg.sensitivity === "loose" ? "selected" : ""}>宽松（尽量都提醒）</option>
+        </select>
+      </label>
+      <label class="field"><span>群普通发言</span>
+        <input type="checkbox" id="f-mention-only" ${g.mention_only ? "checked" : ""}>
+        只保留 @我 / 回复我（不勾选 = 普通发言也进列表，只是排后面）
+      </label>
+      <label class="field"><span>群基础分</span>
+        <input type="number" id="f-group-base" value="${g.base ?? 25}" min="0" max="100">
+        <span style="color:var(--muted);font-size:12px">太高会让群消息盖过私聊</span>
+      </label>
+    </div>
+
+    <div class="section">
+      <h2>② 谁最重要</h2>
+      <p class="hint">基础分决定「这个人对我多重要」，回复时限决定「多久没回就算拖了」。</p>
+      <table class="grid" id="label-table">
+        <thead><tr><th>标签</th><th>基础分</th><th>时限(分)</th><th>静音</th><th></th></tr></thead>
+        <tbody id="label-rows"></tbody>
+      </table>
+      <button id="btn-add-label" style="margin-top:8px">+ 添加标签</button>
+    </div>
+
+    <div class="section">
+      <h2>③ 给会话分配标签</h2>
+      <p class="hint">「微信标签」列是从微信读到的联系人标签；不分配就走「默认」。
+        可以先用 <code>python -m wecom_triage import-tags</code> 一键导入。</p>
+      <table class="grid">
+        <thead><tr><th>会话</th><th>微信标签</th><th>本程序标签</th></tr></thead>
+        <tbody id="assign-rows"></tbody>
+      </table>
+    </div>
+
+    <div class="section">
+      <h2>④ 关键词</h2>
+      <p class="hint">每行一个，格式「词 分值」。分值可正可负。</p>
+      <label class="field"><span>提升词</span></label>
+      <textarea id="f-boost" placeholder="急 25&#10;合同 20">${esc(boost)}</textarea>
+      <label class="field" style="margin-top:10px"><span>过滤词</span></label>
+      <textarea id="f-suppress" placeholder="收到 -20&#10;哈哈 -15">${esc(suppress)}</textarea>
+      <label class="field" style="margin-top:10px"><span>加分上限</span>
+        <input type="number" id="f-max-boost" value="${kw.max_boost ?? 40}">
+        <span style="color:var(--muted);font-size:12px">防止营销号堆满关键词冲榜</span>
+      </label>
+    </div>
+
+    <div class="section">
+      <h2>⑤ 免打扰</h2>
+      <label class="field"><span>启用</span>
+        <input type="checkbox" id="f-quiet-on" ${q.enabled ? "checked" : ""}>
+      </label>
+      <label class="field"><span>时段</span>
+        <input type="time" id="f-quiet-from" value="${esc(q.from || "22:30")}">
+        <span style="color:var(--muted)">至</span>
+        <input type="time" id="f-quiet-to" value="${esc(q.to || "08:00")}">
+      </label>
+      <label class="field"><span>例外标签</span>
+        <input type="text" id="f-quiet-except" style="flex:1"
+               value="${esc((q.except_labels || []).join(","))}" placeholder="家人,老板">
+      </label>
+    <div class="section">
+      <h2>⑥ 陈年未读</h2>
+      <p class="hint">晾了很久的未读要降级——4 天没看的东西，本来就不该算急事。</p>
+      <label class="field"><span>启用</span>
+        <input type="checkbox" id="f-stale-on" ${(cfg.staleness || {}).enabled !== false ? "checked" : ""}>
+      </label>
+      <label class="field"><span>超过(天)</span>
+        <input type="number" id="f-stale-days" min="1" max="60" value="${(cfg.staleness || {}).days ?? 3}">
+        <span style="color:var(--muted);font-size:12px">之后开始扣分</span>
+      </label>
+      <label class="field"><span>每天扣分</span>
+        <input type="number" id="f-stale-per" min="1" max="30" value="${(cfg.staleness || {}).penalty_per_day ?? 8}">
+        <span style="color:var(--muted);font-size:12px">最多扣 ${(cfg.staleness || {}).max_penalty ?? 32} 分</span>
+      </label>
+    </div>`;
+
+  renderLabels();
+}
+
+/* ---------------- 读取表单 ---------------- */
+function readLabels() {
+  const out = {};
+  document.querySelectorAll("[data-lb]").forEach(el => {
+    const i = Number(el.dataset.i);
+    const row = labelRows[i];
+    if (!row) return;
+    const key = el.dataset.lb;
+    if (key === "name") row.name = el.value.trim();
+    else if (key === "base") row.base = Number(el.value) || 0;
+    else if (key === "sla") row.sla = Number(el.value) || 1;
+    else if (key === "muted") row.muted = el.checked;
+  });
+  labelRows.forEach(r => {
+    if (!r.name) return;
+    out[r.name] = { base: r.base, sla_minutes: r.sla };
+    if (r.muted) out[r.name].muted = true;
+  });
+  return out;
+}
+
+function parseKeywords(text) {
+  return text.split("\n").map(l => l.trim()).filter(Boolean).map(l => {
+    const m = l.match(/^(.*?)[\s,，]+(-?\d+)$/);
+    return m ? { w: m[1].trim(), d: Number(m[2]) } : { w: l, d: 10 };
+  });
+}
+
+function collectConfig() {
+  const except = document.getElementById("f-quiet-except").value
+    .split(/[,，\s]+/).map(s => s.trim()).filter(Boolean);
+  const assign = {};
+  document.querySelectorAll("[data-assign]").forEach(sel => {
+    if (sel.value) assign[sel.dataset.assign] = sel.value;
+  });
+  // 从完整配置出发再覆盖本表单管理的字段：
+  // 这样保存时不会把表单没管的段落（urgency / signals / msg_type_bonus …）重置掉，
+  // 同时删除的标签也能真正生效（整体替换 labels，而不是深合并）。
+  const base = JSON.parse(JSON.stringify(state.config || {}));
+  return Object.assign(base, {
+    sensitivity: document.getElementById("f-sensitivity").value,
+    group_defaults: {
+      ...(base.group_defaults || {}),
+      mention_only: document.getElementById("f-mention-only").checked,
+      base: Number(document.getElementById("f-group-base").value) || 0,
+    },
+    labels: readLabels(),
+    assignments: assign,
+    quiet_hours: {
+      ...(base.quiet_hours || {}),
+      enabled: document.getElementById("f-quiet-on").checked,
+      from: document.getElementById("f-quiet-from").value,
+      to: document.getElementById("f-quiet-to").value,
+      except_labels: except,
+    },
+    keywords: {
+      ...(base.keywords || {}),
+      boost: parseKeywords(document.getElementById("f-boost").value),
+      suppress: parseKeywords(document.getElementById("f-suppress").value),
+      max_boost: Number(document.getElementById("f-max-boost").value) || 40,
+    },
+    staleness: {
+      ...(base.staleness || {}),
+      enabled: document.getElementById("f-stale-on").checked,
+      days: Number(document.getElementById("f-stale-days").value) || 3,
+      penalty_per_day: Number(document.getElementById("f-stale-per").value) || 8,
+    },
+    // 保存即视为「已经自己定义过权重」，下次直接进主界面
+    onboarding: { ...(base.onboarding || {}), completed: true },
+  });
+}
+
+/* ---------------- 实时预览 ---------------- */
+let pvTimer = null;
+
+async function doPreview() {
+  const msg = document.getElementById("pv-msg");
+  msg.textContent = "计算中…";
+  msg.className = "msg";
+  try {
+    const data = await api("/api/preview", { config: collectConfig() });
+    renderColumns(data.sessions || [], document.getElementById("preview"), { actions: false });
+    msg.textContent = `${(data.sessions || []).length} 个会话`;
+  } catch (e) {
+    msg.textContent = e.message;
+    msg.className = "msg err";
+  }
+}
+
+function schedulePreview() {
+  clearTimeout(pvTimer);
+  pvTimer = setTimeout(doPreview, 350);
+}
+
+function wire() {
+  document.getElementById("form").addEventListener("input", (ev) => {
+    if (ev.target.dataset.lb) {
+      readLabels();
+      if (ev.target.dataset.lb === "name") renderAssignments();
+    }
+    schedulePreview();
+  });
+  document.getElementById("form").addEventListener("change", schedulePreview);
+  document.getElementById("form").addEventListener("click", (ev) => {
+    const del = ev.target.closest("[data-del-label]");
+    if (del) {
+      readLabels();
+      labelRows.splice(Number(del.dataset.delLabel), 1);
+      renderLabels();
+      schedulePreview();
+      return;
+    }
+    if (ev.target.id === "btn-add-label") {
+      readLabels();
+      labelRows.push({ name: "新标签" + (labelRows.length + 1), base: 50, sla: 240, muted: false });
+      renderLabels();
+      schedulePreview();
+    }
+  });
+}
+
+document.getElementById("btn-save").addEventListener("click", async () => {
+  const btn = document.getElementById("btn-save");
+  const msg = document.getElementById("save-msg");
+  btn.disabled = true;
+  try {
+    state = await api("/api/config", { config: collectConfig() });
+    if (IS_FIRST) {
+      // 首次设置完成 → 进主界面
+      msg.textContent = "设置已保存，正在进入…";
+      msg.className = "msg";
+      location.href = "/";
+      return;
+    }
+    msg.textContent = "已保存并生效";
+    msg.className = "msg";
+    renderColumns(state.sessions || [], document.getElementById("preview"), { actions: false });
+    toast("设置已保存");
+  } catch (e) {
+    msg.textContent = e.message;
+    msg.className = "msg err";
+    toast("保存失败：" + e.message, true);
+  } finally {
+    btn.disabled = false;
+  }
+});
+
+playIntro();
+
+(async function boot() {
+  try {
+    state = await api("/api/state");
+    if (IS_FIRST) {
+      document.getElementById("btn-save").textContent = "完成设置，开始使用";
+      const cancel = document.getElementById("btn-cancel");
+      if (cancel) cancel.style.display = "none";   // 首次没有「取消」可退
+    }
+    buildForm(state.config);
+    wire();
+    doPreview();
+  } catch (e) {
+    toast("加载失败：" + e.message, true);
+  }
+})();
+</script>
+</body>
+</html>

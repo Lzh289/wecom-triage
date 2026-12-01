@@ -1,0 +1,29 @@
+name: tests
+
+on:
+  push:
+    branches: [main, master]
+  pull_request:
+
+jobs:
+  test:
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+        python-version: ["3.10", "3.11", "3.12"]
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python-version }}
+
+      # 本项目零第三方依赖，测试用仿真库，不需要企业微信也不需要解密工具
+      - name: Run tests
+        run: python -m unittest discover -s tests -v
+
+      - name: Check package imports
+        run: python -c "import wecom_triage, wecom_triage.source, wecom_triage.scorer, wecom_triage.pipeline, wecom_triage.store, wecom_triage.digest, wecom_triage.server; print('ok', wecom_triage.__version__)"

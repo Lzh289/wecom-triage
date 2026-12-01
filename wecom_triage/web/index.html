@@ -1,0 +1,153 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>企业微信未读概览</title>
+<link rel="stylesheet" href="/style.css">
+</head>
+<body>
+  <div class="topbar">
+    <div class="brand">
+      <h1>企业微信未读概览</h1>
+      <div class="tagline">For better communication</div>
+    </div>
+    <div class="tally" id="tally"></div>
+    <div class="spacer"></div>
+    <button id="btn-collect">重新采集</button>
+    <a href="/setup"><button class="primary">设置</button></a>
+    <button id="btn-quit" title="结束后台程序">退出程序</button>
+  </div>
+
+  <div class="layout" id="cols"></div>
+  <div class="toast" id="toast"></div>
+
+<script src="/common.js"></script>
+<script>
+let state = null;
+let pollTimer = null;
+let wasCollecting = false;
+let lastStatsKey = null;
+
+function renderTally() {
+  const s = state.summary || {};
+  const hidden = s["未显示的未读"] || 0;
+  const busy = state.collecting
+    ? '<span style="color:var(--accent);border-color:var(--accent)">采集中…</span>'
+    : "";
+  document.getElementById("tally").innerHTML = `
+    ${busy}
+    <span style="color:var(--p0)">P0 ${s.P0 || 0}</span>
+    <span style="color:var(--p1)">P1 ${s.P1 || 0}</span>
+    <span style="color:var(--p2)">P2 ${s.P2 || 0}</span>
+    <span style="color:var(--p3)">P3 ${s.P3 || 0}</span>
+    <span>未读 ${s["总未读"] || 0} 条</span>
+    ${hidden ? `<span title="来自公众号 / 读不到正文的会话 / 本机已忽略">另有 ${hidden} 条未显示</span>` : ""}`;
+}
+
+function render() {
+  renderTally();
+  const cols = document.getElementById("cols");
+  const sessions = state.sessions || [];
+
+  if (state.collecting && !sessions.length) {
+    cols.innerHTML = '<div class="empty" style="grid-column:1/-1">正在采集微信数据…<br>' +
+      '首次全量采集大约需要一分钟，完成后会自动显示。</div>';
+    return;
+  }
+  if (!sessions.length) {
+    cols.innerHTML = '<div class="empty" style="grid-column:1/-1">' +
+      '<strong>目前没有未读消息</strong><br>' +
+      '微信里已经读完的会话不会出现在这里。<br>' +
+      '有新消息时点「重新采集」即可刷新。</div>';
+    return;
+  }
+  renderColumns(sessions, cols);
+}
+
+function applyState(data) {
+  const wasBusy = wasCollecting;
+  state = data;
+  wasCollecting = !!state.collecting;
+  render();
+
+  if (state.collecting) {
+    if (!pollTimer) pollTimer = setInterval(poll, 2500);
+    return;
+  }
+  if (pollTimer) { clearInterval(pollTimer); pollTimer = null; }
+
+  // 采集刚结束：给一次反馈
+  if (wasBusy) {
+    if (state.collect_error) {
+      toast("采集失败：" + state.collect_error, true);
+    } else {
+      const st = state.collect_stats || {};
+      toast(`采集完成：新增 ${st["新增消息"] || 0} 条，跳过非文本 ${st["非文本跳过"] || 0} 条`);
+    }
+  }
+}
+
+async function poll() {
+  try { applyState(await api("/api/state")); } catch (e) { /* 网络抖动时忽略 */ }
+}
+
+async function boot() {
+  try {
+    const data = await api("/api/state");
+    // 首次使用必须先设置权重：重要性是这个程序的核心规则，
+    // 没设置就直接给排序，等于用户在用一个黑盒。
+    const onboarding = (data.config && data.config.onboarding) || {};
+    if (onboarding.completed !== true) {
+      location.replace("/setup?first=1");
+      return;
+    }
+    applyState(data);
+    if (!(state.sessions || []).length && !state.collecting) {
+      toast("还没有数据，点「重新采集」试试");
+    }
+  } catch (e) {
+    toast("加载失败：" + e.message, true);
+  }
+}
+
+document.getElementById("btn-collect").addEventListener("click", async () => {
+  const btn = document.getElementById("btn-collect");
+  btn.disabled = true;
+  try {
+    applyState(await api("/api/collect", {}));
+    toast("已开始采集，页面会自动刷新");
+  } catch (e) {
+    toast("触发采集失败：" + e.message, true);
+  } finally {
+    setTimeout(() => { btn.disabled = false; }, 800);
+  }
+});
+
+document.getElementById("cols").addEventListener("click", async (ev) => {
+  const btn = ev.target.closest("[data-handle]");
+  if (!btn) return;
+  btn.disabled = true;
+  try {
+    applyState(await api("/api/handle", { username: btn.dataset.handle }));
+    toast("已在本机忽略（微信里仍是未读）");
+  } catch (e) {
+    toast("操作失败：" + e.message, true);
+    btn.disabled = false;
+  }
+});
+
+document.getElementById("btn-quit").addEventListener("click", async () => {
+  if (!confirm("确定要结束后台程序吗？面板会停止采集。")) return;
+  try { await api("/api/quit", {}); } catch (e) { /* 服务已关闭属正常 */ }
+  document.body.innerHTML =
+    '<div style="padding:80px 20px;text-align:center;color:#8b93a3;font-family:inherit">' +
+    '<h2 style="color:#e6e9ef;font-size:18px">程序已退出</h2>' +
+    '<p>后台进程已结束，可以直接关闭这个窗口。</p></div>';
+});
+
+playIntro();
+boot();
+</script>
+</body>
+</html>

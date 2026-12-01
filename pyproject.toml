@@ -1,0 +1,31 @@
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "wecom-triage"
+version = "1.0.0"
+description = "企业微信未读消息优先级概览：只读、纯本地、规则可解释"
+readme = "README.md"
+requires-python = ">=3.10"
+license = { text = "MIT" }
+authors = [{ name = "wecom-triage contributors" }]
+keywords = ["wecom", "wxwork", "enterprise-wechat", "unread", "triage", "local-first"]
+classifiers = [
+    "Programming Language :: Python :: 3",
+    "Operating System :: Microsoft :: Windows",
+    "Topic :: Office/Business",
+]
+# 运行期不依赖任何第三方库（只用标准库）。
+# 数据库解密交给外部工具，见 README。
+dependencies = []
+
+[project.scripts]
+wecom-triage = "wecom_triage.__main__:main"
+wecom-triage-panel = "wecom_triage.panel:main"
+
+[tool.setuptools.packages.find]
+include = ["wecom_triage*"]
+
+[tool.setuptools.package-data]
+wecom_triage = ["web/*"]

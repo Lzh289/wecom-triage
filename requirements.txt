@@ -1,0 +1,6 @@
+# 本项目自身只依赖 Python 标准库（sqlite3 / http.server / threading ...）。
+# 企业微信的数据库解密不在本项目里做——那一步交给现成工具，
+# 详见 README「企业微信怎么用」。
+#
+# 解密工具需要（在你的解密工具目录里装，不是这里）：
+#   pycryptodome
