@@ -25,5 +25,12 @@ jobs:
       - name: Run tests
         run: python -m unittest discover -s tests -v
 
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Frontend regression tests
+        run: node tests/frontend_regressions.js
+
       - name: Check package imports
         run: python -c "import wecom_triage, wecom_triage.source, wecom_triage.scorer, wecom_triage.pipeline, wecom_triage.store, wecom_triage.digest, wecom_triage.server; print('ok', wecom_triage.__version__)"

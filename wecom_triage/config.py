@@ -9,6 +9,7 @@ import os
 import math
 import re
 import tempfile
+import time
 
 CONFIG_VERSION = 2
 
@@ -338,7 +339,15 @@ def save(cfg: dict, path: str) -> None:
             json.dump(cfg, f, ensure_ascii=False, indent=2, allow_nan=False)
             f.flush()
             os.fsync(f.fileno())
-        os.replace(tmp, path)
+        # Windows 上并发替换/编辑器短暂占用可触发共享冲突，保留原文件并短暂重试。
+        for attempt in range(5):
+            try:
+                os.replace(tmp, path)
+                break
+            except PermissionError:
+                if attempt == 4:
+                    raise
+                time.sleep(0.02 * (attempt + 1))
     finally:
         if tmp and os.path.exists(tmp):
             os.unlink(tmp)

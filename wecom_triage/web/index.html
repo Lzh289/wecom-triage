@@ -42,6 +42,8 @@ let state = null;
 let pollTimer = null;
 let wasCollecting = false;
 let lastStatsKey = null;
+let renderedSessionsKey = null;
+let pollBusy = false;
 
 function renderTally() {
   const s = state.summary || {};
@@ -71,6 +73,9 @@ function render() {
   document.getElementById("data-status").textContent = status.join("\n");
   const cols = document.getElementById("cols");
   const sessions = state.sessions || [];
+  const key = JSON.stringify([sessions, !!state.collecting]);
+  if (key === renderedSessionsKey) return;
+  renderedSessionsKey = key;
 
   if (state.collecting && !sessions.length) {
     cols.innerHTML = '<div class="empty" style="grid-column:1/-1">正在采集微信数据…<br>' +
@@ -108,8 +113,11 @@ function applyState(data) {
 }
 
 async function poll() {
+  if (pollBusy) return;
+  pollBusy = true;
   try { applyState(await api("/api/state")); }
   catch (e) { document.getElementById("data-status").textContent = "连接失败，当前显示上次缓存：" + e.message; }
+  finally { pollBusy = false; }
 }
 
 async function boot() {

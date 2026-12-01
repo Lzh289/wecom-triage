@@ -173,7 +173,10 @@ def main(argv=None) -> int:
             app.close()
         store.close()
         if profile_dir:
-            shutil.rmtree(profile_dir, ignore_errors=True)
+            target = os.path.realpath(profile_dir)
+            if (os.path.dirname(target) == os.path.realpath(tempfile.gettempdir())
+                    and os.path.basename(target).startswith("wtriage-browser-")):
+                shutil.rmtree(target, ignore_errors=True)
     return 0
 
 

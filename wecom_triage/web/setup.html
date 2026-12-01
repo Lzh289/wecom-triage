@@ -44,6 +44,7 @@ let labelRows = [];      // [{name, base, sla, muted}]
 let defaultLabel = "";
 let tagMapping = {};
 let sensitivityChanged = false;
+let refreshBusy = false;
 const IS_FIRST = new URLSearchParams(location.search).get("first") === "1";
 
 const WELCOME = `
@@ -411,15 +412,25 @@ playIntro();
     wire();
     doPreview();
     setInterval(async () => {
+      if (refreshBusy) return;
+      refreshBusy = true;
       try {
         const fresh = await api("/api/state");
+        const changed = JSON.stringify(fresh.sessions) !== JSON.stringify(state.sessions)
+          || fresh.collecting !== state.collecting;
         if (JSON.stringify(fresh.known_sessions) !== JSON.stringify(state.known_sessions)) {
           readAssignments();
           state.known_sessions = fresh.known_sessions;
           renderAssignments();
           schedulePreview();
         }
+        state.sessions = fresh.sessions;
+        state.collecting = fresh.collecting;
+        if (changed) schedulePreview();
+        if (fresh.collect_error || fresh.config_error)
+          document.getElementById("save-msg").textContent = fresh.collect_error || fresh.config_error;
       } catch (e) { document.getElementById("pv-msg").textContent = e.message; }
+      finally { refreshBusy = false; }
     }, 2500);
   } catch (e) {
     toast("加载失败：" + e.message, true);

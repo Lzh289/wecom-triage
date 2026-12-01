@@ -175,7 +175,8 @@ def _make_handler(app: AppState):
                     or self.headers.get("Sec-Fetch-Site") == "cross-site"):
                 self._json(403, {"error": "请求来源不受信任"})
                 return False
-            if mutation and not secrets.compare_digest(self.headers.get("X-Triage-Token", ""), app.csrf_token):
+            if mutation and not secrets.compare_digest(self.headers.get("X-Triage-Token", "").encode("utf-8"),
+                                                        app.csrf_token.encode("utf-8")):
                 self._json(403, {"error": "请求令牌无效，请刷新页面"})
                 return False
             return True
@@ -209,7 +210,7 @@ def _make_handler(app: AppState):
                 raise ValueError("请求体必须在 1 字节到 1 MiB 之间")
             try:
                 body = json.loads(self.rfile.read(length).decode("utf-8"))
-            except (ValueError, UnicodeDecodeError, OSError) as e:
+            except (ValueError, UnicodeDecodeError, OSError, RecursionError) as e:
                 raise ValueError("请求体不是合法 JSON") from e
             if not isinstance(body, dict):
                 raise ValueError("请求体必须是 JSON 对象")
