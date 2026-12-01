@@ -85,7 +85,8 @@ function sessionCard(s, opts, index) {
   const pct = Math.max(2, Math.min(100, s.score));
   const actions = opts && opts.actions === false ? "" : `
     <div class="actions">
-      <button data-handle="${esc(s.username)}" title="只在本机隐藏，微信里仍是未读">本机忽略</button>
+      <button data-open="${esc(s.username)}" title="在这里阅读不会影响企业微信的已读状态">看消息</button>
+      <button data-handle="${esc(s.username)}" title="只在本机隐藏，企业微信里仍是未读">本机忽略</button>
     </div>`;
   return `<div class="card t-${s.tier}" style="--i:${Math.min(index || 0, 8)}">
     <div class="card-head">

@@ -20,6 +20,19 @@
   </div>
 
   <div class="layout" id="cols"></div>
+
+  <aside class="drawer" id="drawer" hidden>
+    <div class="drawer-head">
+      <div>
+        <div class="drawer-title" id="drawer-title"></div>
+        <div class="drawer-sub" id="drawer-sub"></div>
+      </div>
+      <button class="drawer-close" id="drawer-close" title="关闭（Esc）">✕</button>
+    </div>
+    <div class="drawer-note">在这里阅读<b>不会</b>影响企业微信的已读状态</div>
+    <div class="drawer-body" id="drawer-body"></div>
+  </aside>
+
   <div class="toast" id="toast"></div>
 
 <script src="/common.js"></script>
@@ -106,6 +119,9 @@ async function boot() {
     if (!(state.sessions || []).length && !state.collecting) {
       toast("还没有数据，点「重新采集」试试");
     }
+    // 支持 #c=<会话id> 直接打开某个会话（可收藏成书签）
+    const deep = location.hash.match(/^#c=(.+)$/);
+    if (deep) openConversation(decodeURIComponent(deep[1]));
   } catch (e) {
     toast("加载失败：" + e.message, true);
   }
@@ -125,16 +141,67 @@ document.getElementById("btn-collect").addEventListener("click", async () => {
 });
 
 document.getElementById("cols").addEventListener("click", async (ev) => {
+  const open = ev.target.closest("[data-open]");
+  if (open) { openConversation(open.dataset.open); return; }
+
   const btn = ev.target.closest("[data-handle]");
   if (!btn) return;
   btn.disabled = true;
   try {
     applyState(await api("/api/handle", { username: btn.dataset.handle }));
-    toast("已在本机忽略（微信里仍是未读）");
+    toast("已在本机忽略（企业微信里仍是未读）");
   } catch (e) {
     toast("操作失败：" + e.message, true);
     btn.disabled = false;
   }
+});
+
+/* ---------------- 会话详情：在面板里读，不动企业微信的已读 ---------------- */
+const drawer = document.getElementById("drawer");
+
+function fmtTime(ts) {
+  const d = new Date(ts * 1000);
+  const p = (n) => String(n).padStart(2, "0");
+  return `${d.getMonth() + 1}/${d.getDate()} ${p(d.getHours())}:${p(d.getMinutes())}`;
+}
+
+async function openConversation(username) {
+  drawer.hidden = false;
+  const title = document.getElementById("drawer-title");
+  const sub = document.getElementById("drawer-sub");
+  const body = document.getElementById("drawer-body");
+  title.textContent = "加载中…";
+  sub.textContent = "";
+  body.innerHTML = "";
+
+  try {
+    const data = await api("/api/conversation?username=" + encodeURIComponent(username));
+    title.textContent = data.name;
+    sub.textContent = data.is_group ? "群聊" : "私聊";
+    if (!data.messages.length) {
+      body.innerHTML = '<div class="empty">这个会话还没有缓存到消息</div>';
+      return;
+    }
+    body.innerHTML = data.messages.map((m) => {
+      const meta = m.is_self ? "" :
+        `<div class="msg-meta">${esc(m.sender || "对方")} · ${fmtTime(m.create_time)}</div>`;
+      const inner = m.content
+        ? esc(m.content)
+        : `<span style="opacity:.55">（${esc(m.msg_type)}，无文本内容）</span>`;
+      return meta + `<div class="msg ${m.is_self ? "me" : "them"}">${inner}</div>`;
+    }).join("");
+    body.scrollTop = body.scrollHeight;
+  } catch (e) {
+    title.textContent = "加载失败";
+    sub.textContent = e.message;
+  }
+}
+
+function closeDrawer() { drawer.hidden = true; }
+
+document.getElementById("drawer-close").addEventListener("click", closeDrawer);
+document.addEventListener("keydown", (ev) => {
+  if (ev.key === "Escape" && !drawer.hidden) closeDrawer();
 });
 
 document.getElementById("btn-quit").addEventListener("click", async () => {

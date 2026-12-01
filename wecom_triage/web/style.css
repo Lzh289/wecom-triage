@@ -431,7 +431,96 @@ code {
   font-family: Consolas, monospace;
 }
 
-/* ---------------- 开场动画 ---------------- */
+/* ---------------- 会话详情抽屉 ---------------- */
+.drawer {
+  position: fixed;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  width: min(460px, 92vw);
+  background: var(--panel);
+  border-left: 1px solid var(--border);
+  box-shadow: -6px 0 24px rgba(16, 24, 40, .10);
+  display: flex;
+  flex-direction: column;
+  z-index: 60;
+  animation: drawer-in .22s cubic-bezier(.2, .7, .3, 1) both;
+}
+.drawer[hidden] { display: none; }
+@keyframes drawer-in {
+  from { transform: translateX(24px); opacity: 0; }
+  to   { transform: none; opacity: 1; }
+}
+
+.drawer-head {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 14px 16px 10px;
+  border-bottom: 1px solid var(--border);
+}
+.drawer-title { font-size: 15px; font-weight: 600; }
+.drawer-sub { font-size: 12px; color: var(--muted); margin-top: 2px; }
+.drawer-close {
+  margin-left: auto;
+  background: transparent;
+  border: none;
+  box-shadow: none;
+  color: var(--muted);
+  font-size: 16px;
+  cursor: pointer;
+  padding: 2px 8px;
+  border-radius: 6px;
+}
+.drawer-close:hover { background: var(--panel-2); color: var(--text); }
+
+/* 这是这个功能的核心承诺，放在显眼位置 */
+.drawer-note {
+  padding: 9px 16px;
+  font-size: 12px;
+  color: #047857;
+  background: #ecfdf5;
+  border-bottom: 1px solid #d1fae5;
+}
+.drawer-note b { font-weight: 700; }
+
+.drawer-body {
+  flex: 1;
+  overflow-y: auto;
+  padding: 14px 16px 24px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.msg {
+  max-width: 82%;
+  padding: 8px 12px;
+  border-radius: 10px;
+  font-size: 13px;
+  line-height: 1.6;
+  word-break: break-word;
+  white-space: pre-wrap;
+}
+.msg.them {
+  align-self: flex-start;
+  background: var(--panel-2);
+  color: var(--text);
+  border-top-left-radius: 3px;
+}
+.msg.me {
+  align-self: flex-end;
+  background: var(--accent);
+  color: #fff;
+  border-top-right-radius: 3px;
+}
+.msg-meta {
+  align-self: flex-start;
+  font-size: 11px;
+  color: var(--muted);
+  margin: 2px 0 6px 2px;
+}
+.msg-meta.me { align-self: flex-end; margin: 2px 2px 6px 0; }
 /* 整块约 1.5 秒：内容淡入 → 细线展开 → 标语浮现 → 整体淡出。 */
 .intro {
   position: fixed;

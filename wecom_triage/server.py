@@ -14,7 +14,7 @@ import threading
 import time
 import webbrowser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from urllib.parse import urlparse
+from urllib.parse import parse_qs, urlparse
 
 from . import config as cfgmod
 from .collector import Collector
@@ -150,7 +150,51 @@ def _make_handler(app: AppState):
                 return self._json(200, app.state_payload())
             if path == "/api/config":
                 return self._json(200, app.cfg)
+            if path == "/api/conversation":
+                return self._conversation(urlparse(self.path).query)
             return self._static(path)
+
+        def _conversation(self, query: str):
+            """某个会话的完整消息，供前端阅读用。
+
+            ⚠️ 这里**只读本地缓存**，不碰企业微信的任何数据。
+            所以在面板里读消息，企业微信那边仍然是未读——这正是它的用途。
+            """
+            params = parse_qs(query)
+            username = (params.get("username") or [""])[0]
+            if not username:
+                return self._json(400, {"error": "缺少 username"})
+            try:
+                limit = int((params.get("limit") or ["80"])[0])
+            except ValueError:
+                limit = 80
+            limit = max(1, min(limit, 500))
+
+            row = next((s for s in app.store.sessions()
+                        if s["username"] == username), None)
+            if row is None:
+                return self._json(404, {"error": "会话不存在"})
+
+            rows = app.store.messages_of(username, limit=limit)
+            messages = [
+                {
+                    "local_id": m.get("local_id"),
+                    "content": m.get("content") or "",
+                    "sender": m.get("sender") or "",
+                    "msg_type": m.get("msg_type") or "文本",
+                    "create_time": float(m.get("create_time") or 0),
+                    "is_self": bool(m.get("is_self")),
+                    "handled": m.get("handled_at") is not None,
+                }
+                for m in rows
+            ]
+            return self._json(200, {
+                "username": username,
+                "name": row["name"],
+                "is_group": bool(row["is_group"]),
+                "unread": int(row.get("unread") or 0),
+                "messages": messages,
+            })
 
         def do_POST(self):
             path = urlparse(self.path).path
