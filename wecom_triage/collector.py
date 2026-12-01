@@ -129,7 +129,7 @@ class Collector:
              force: bool = False, stop_event=None) -> dict:
         stats = {
             "会话扫描": 0, "会话更新": 0, "新增消息": 0,
-            "非文本跳过": 0, "自己发送": 0, "跳过类型": {},
+            "非文本跳过": 0, "空正文": 0, "自己发送": 0, "跳过类型": {},
             "未读清单": 0, "联系人标签": 0,
         }
 
@@ -198,8 +198,13 @@ class Collector:
                     stats["自己发送"] += 1
                     continue
                 if not item["_is_text"]:
-                    stats["非文本跳过"] += 1
                     t = item["msg_type"]
+                    # 「类型不是文本」和「类型是文本但正文为空」要分开算：
+                    # 后者（解析不出正文的文本消息）混进「非文本」会让人看不懂。
+                    if t in TEXT_TYPES:
+                        stats["空正文"] += 1
+                    else:
+                        stats["非文本跳过"] += 1
                     stats["跳过类型"][t] = stats["跳过类型"].get(t, 0) + 1
 
             # 源快照可能只更新了会话库，消息库还不完整；下轮仍需重试。

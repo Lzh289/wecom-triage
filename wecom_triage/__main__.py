@@ -165,9 +165,12 @@ def cmd_digest(args) -> int:
                     session_limit=args.session_limit,
                     per_session=args.per_session,
                 )
-                if stats["非文本跳过"]:
+                skipped = stats["非文本跳过"] + stats.get("空正文", 0)
+                if skipped:
                     detail = "、".join(f"{t}×{n}" for t, n in stats["跳过类型"].items())
-                    print(f"[提示] 另有 {stats['非文本跳过']} 条非文本消息暂未识别（{detail}）")
+                    print(f"[提示] 另有 {skipped} 条消息没有可显示的正文（{detail}）")
+                    if stats.get("空正文"):
+                        print(f"       其中 {stats['空正文']} 条是正文为空的文本消息，已保留占位。")
             except SourceError as e:
                 print(f"[采集失败，改用已有数据] {e}")
 

@@ -204,7 +204,26 @@ class TestCollector(StoreCase):
         stats = self._collector(src).sync()
         self.assertEqual(stats["非文本跳过"], 2)
         self.assertEqual(stats["跳过类型"]["语音"], 1)
+        self.assertEqual(stats["空正文"], 0)
         self.assertEqual(len(self.store.unhandled()), 3)
+
+    def test_empty_text_is_counted_separately_from_non_text(self):
+        """类型是文本但正文为空的消息，不能混进「非文本」计数里。
+
+        否则会打印出「另有 N 条非文本消息（…文本×1…）」这种自相矛盾的提示。
+        """
+        src = FakeSource(sessions=[session()],
+                         messages={"wxid_a": [row(1, "", msg_type="文本"),
+                                               row(2, "   ", msg_type="文本"),
+                                               row(3, "[语音]", msg_type="语音"),
+                                               row(4, "你好")]})
+        stats = self._collector(src).sync()
+        self.assertEqual(stats["空正文"], 2, "空正文应单独计数")
+        self.assertEqual(stats["非文本跳过"], 1, "非文本只算类型不是文本的")
+        self.assertEqual(stats["跳过类型"]["文本"], 2)
+        self.assertEqual(stats["跳过类型"]["语音"], 1)
+        # 占位消息仍要入库，未读窗口才不会错位
+        self.assertEqual(len(self.store.unhandled()), 4)
 
     def test_scope_excludes(self):
         src = FakeSource(sessions=[session(name="广告群", is_group=True)],
