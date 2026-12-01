@@ -1,36 +1,40 @@
 @echo off
 REM ---------------------------------------------------------------
-REM  WeChat Unread Overview - one-click launcher
-REM  NOTE: keep this file ASCII-only. cmd.exe parses .bat using the
-REM  OEM codepage (936 on zh-CN), so UTF-8 Chinese here breaks parsing.
-REM  Chinese messages come from the Python program, which sets UTF-8.
+REM  WeCom Triage - one-click launcher
+REM  This project has ZERO third-party dependencies, so no venv is
+REM  required: any Python 3.10+ works. A local .venv is used if present.
+REM  NOTE: keep this file ASCII-only - cmd.exe parses .bat with the OEM
+REM  codepage, so UTF-8 Chinese here would break parsing.
 REM ---------------------------------------------------------------
 chcp 65001 >nul
-title WeChat Unread Overview
+title WeCom Triage
 cd /d "%~dp0"
 
 echo ============================================
-echo   WeChat Unread Overview - Launcher
+echo   WeCom Triage - Launcher
 echo ============================================
 echo.
 
-set "VPY=.venv\Scripts\python.exe"
-if not exist "%VPY%" set "VPY=.venv\bin\python.exe"
-if not exist "%VPY%" (
-    echo [ERROR] virtual environment .venv not found.
-    echo.
-    echo   python -m venv .venv
-    echo   .venv\Scripts\python.exe -m pip install -r requirements.txt
-    echo.
-    pause
-    exit /b 1
+REM 1) prefer a local venv if the user made one
+set "PY="
+if exist ".venv\Scripts\python.exe" set "PY=.venv\Scripts\python.exe"
+if not defined PY if exist ".venv\bin\python.exe" set "PY=.venv\bin\python.exe"
+
+REM 2) otherwise the py launcher
+if not defined PY (
+    where py >nul 2>nul
+    if not errorlevel 1 for /f "delims=" %%i in ('py -3 -c "import sys;print(sys.executable)" 2^>nul') do set "PY=%%i"
 )
 
-"%VPY%" -c "import wechatauto" >nul 2>nul
+REM 3) otherwise plain python on PATH
+if not defined PY set "PY=python"
+
+"%PY%" -c "import sys; assert sys.version_info >= (3,10)" >nul 2>nul
 if errorlevel 1 (
-    echo [ERROR] missing dependency: wechatauto-replica
+    echo [ERROR] Python 3.10+ not found.
     echo.
-    echo   "%VPY%" -m pip install -r requirements.txt
+    echo   Install it from https://www.python.org/downloads/
+    echo   ^(tick "Add python.exe to PATH" during setup^)
     echo.
     pause
     exit /b 1
@@ -40,7 +44,7 @@ echo Starting... a panel window will open shortly.
 echo Close that window to stop everything.
 echo.
 
-"%VPY%" -m wecom_triage.panel %*
+"%PY%" -m wecom_triage.panel %*
 set "RC=%ERRORLEVEL%"
 
 if not "%RC%"=="0" (

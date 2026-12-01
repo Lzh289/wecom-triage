@@ -1,7 +1,7 @@
 @echo off
 REM ASCII only - see the note in start.bat
 chcp 65001 >nul
-title Stop WeChat Unread Overview
+title Stop WeCom Triage
 cd /d "%~dp0"
 
 echo Looking for leftover background processes...

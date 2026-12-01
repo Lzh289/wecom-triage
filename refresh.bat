@@ -1,34 +1,67 @@
 @echo off
 REM ---------------------------------------------------------------
 REM  WeCom Triage - refresh decrypted data, then launch the panel
-REM  ASCII only: cmd.exe parses .bat with the OEM codepage.
+REM  WeCom databases are encrypted AND we read a snapshot, so new
+REM  messages only show up after re-running the decryption tool.
+REM  This script does: decrypt -> start panel.
+REM  ASCII only (see start.bat).
 REM ---------------------------------------------------------------
 chcp 65001 >nul
-title WeCom Triage
+title WeCom Triage - Refresh
 cd /d "%~dp0"
 
-set "VPY=.venv\Scripts\python.exe"
-if not exist "%VPY%" (
-    echo [ERROR] .venv not found. Run:
-    echo    python -m venv .venv
-    echo    .venv\Scripts\python.exe -m pip install -r requirements.txt
+echo ============================================
+echo   WeCom Triage - Refresh and Launch
+echo ============================================
+echo.
+
+REM ---- find python (same rules as start.bat) ----
+set "PY="
+if exist ".venv\Scripts\python.exe" set "PY=.venv\Scripts\python.exe"
+if not defined PY if exist ".venv\bin\python.exe" set "PY=.venv\bin\python.exe"
+if not defined PY (
+    where py >nul 2>nul
+    if not errorlevel 1 for /f "delims=" %%i in ('py -3 -c "import sys;print(sys.executable)" 2^>nul') do set "PY=%%i"
+)
+if not defined PY set "PY=python"
+"%PY%" -c "import sys; assert sys.version_info >= (3,10)" >nul 2>nul
+if errorlevel 1 (
+    echo [ERROR] Python 3.10+ not found. Install from python.org
     pause
     exit /b 1
 )
 
-REM Where the decryption tool lives. Override with WECOM_TOOL_DIR.
+REM ---- where the decryption tool lives ----
 if "%WECOM_TOOL_DIR%"=="" set "WECOM_TOOL_DIR=tools\wecom-decrypt"
-if not exist "%WECOM_TOOL_DIR%\decrypt_wxwork_db.py" goto :norefresh
 
-echo Refreshing decrypted databases...
+if not exist "%WECOM_TOOL_DIR%\decrypt_wxwork_db.py" (
+    echo [WARN] decryption tool not found at:
+    echo        %WECOM_TOOL_DIR%
+    echo.
+    echo   Set it explicitly, e.g.:
+    echo     set WECOM_TOOL_DIR=tools\wecom-decrypt
+    echo.
+    echo   See README "How to use with WeCom" for how to get the tool.
+    echo   Launching the panel with whatever data we already have...
+    echo.
+    goto :launch
+)
+
+echo [1/2] Re-decrypting WeCom databases...
 pushd "%WECOM_TOOL_DIR%"
-"%VPY%" decrypt_wxwork_db.py
+"%PY%" decrypt_wxwork_db.py
+if errorlevel 1 (
+    echo.
+    echo [WARN] decryption failed - launching with existing data.
+    echo        Is WeCom running and logged in? Keys are cached after the first run.
+    echo.
+)
 popd
 echo.
 
-:norefresh
-echo Starting panel...
-"%VPY%" -m wecom_triage.panel --db-dir "%WECOM_TOOL_DIR%\wxwork_decrypted" %*
+:launch
+echo [2/2] Starting panel...
+"%PY%" -m wecom_triage.panel --db-dir "%WECOM_TOOL_DIR%\wxwork_decrypted" %*
 set "RC=%ERRORLEVEL%"
 
 if not "%RC%"=="0" (

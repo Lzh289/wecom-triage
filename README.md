@@ -64,12 +64,19 @@ python decrypt_wxwork_db.py     # 输出到 wxwork_decrypted/
 
 ### 第二步：跑起来
 
+**不需要装任何依赖**——本项目只用 Python 标准库，有 Python 3.10+ 就行。
+
 ```bat
-python -m venv .venv
-.venv\Scripts\python.exe -m wecom_triage digest --db-dir tools\wecom-decrypt\wxwork_decrypted
+python -m wecom_triage digest --db-dir tools\wecom-decrypt\wxwork_decrypted
 ```
 
-或者双击 **`refresh.bat`**：它会**先重新解密、再启动面板**，一条命令搞定。
+或者双击 **`start.bat`** 打开面板（它会自动找 Python：优先本地 `.venv`，
+其次 `py` 启动器，最后 PATH 里的 `python`）。
+
+想要真正实时的话用 **`refresh.bat`**：它会**先重新解密、再启动面板**，一条命令搞定。
+
+> 想用虚拟环境也可以（`python -m venv .venv`），脚本会自动优先使用它，
+> 但对一个零依赖项目来说不是必需的。
 
 环境里没有企业微信也能看效果：
 
@@ -252,12 +259,12 @@ examples/          离线演示与演示库生成
 ## 开发
 
 ```bat
-:: 跑测试（不需要企业微信，也不需要解密工具）
-.venv\Scripts\python.exe -m unittest discover -s tests -v
+:: 跑测试（不需要企业微信，也不需要解密工具，更不需要装依赖）
+python -m unittest discover -s tests -v
 
 :: 生成演示数据看效果
-.venv\Scripts\python.exe examples\make_demo_db.py demo.db
-.venv\Scripts\python.exe examples\demo_pipeline.py
+python examples\make_demo_db.py demo.db
+python examples\demo_pipeline.py
 ```
 
 `scorer.py` 与 `pipeline.py` 都是纯函数；采集层用鸭子类型的数据源替身，
