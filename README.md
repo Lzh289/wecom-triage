@@ -9,6 +9,8 @@
 
 ![未读概览](docs/screenshots/overview.png)
 
+**目录**　[怎么用（大约十分钟）](#怎么用大约十分钟) · [界面](#界面) · [工作原理](#工作原理) · [配置](#配置) · [命令行](#命令行) · [已知限制](#已知限制)
+
 ---
 
 ## 为什么做这个
@@ -40,56 +42,95 @@
 
 ---
 
-## 快速开始
+## 怎么用（大约十分钟）
 
-前提：Windows + 企业微信 PC 端（已登录）+ Python 3.10+。
+企业微信比个人微信麻烦一点：**它的数据库是加密的，得先解密一次**。
+解密这一步不自己做（原因见下方），用现成工具，然后本项目只读解密后的库。
 
-### 第一步：解密本地数据库
+### 0. 准备
 
-企业微信的库是 **wxSQLite3 AES-128** 加密的，我们**不自己实现解密**——
-手写加密算法一旦差一个字节，产出的是「结构正确但内容乱码」的库，比报错危险得多。
+| 需要 | 说明 |
+|---|---|
+| Windows 10 / 11 | 依赖企业微信 PC 端的本地库布局 |
+| 企业微信 PC 版 | **保持登录运行**（取密钥要读进程内存） |
+| Python 3.10+ | [下载](https://www.python.org/downloads/)，安装时勾选 **Add python.exe to PATH** |
 
-用现成工具（[wechat-decrypt](https://atomgit.com/gcw_xlkU87N4/wechat-decrypt)）：
-
-```bash
-git clone https://atomgit.com/gcw_xlkU87N4/wechat-decrypt.git tools\wecom-decrypt
-cd /d tools\wecom-decrypt
-pip install pycryptodome
-
-python find_wxwork_keys.py      # 需企业微信保持登录运行
-python decrypt_wxwork_db.py     # 输出到 wxwork_decrypted/
-```
-
-> 实测：16/16 个库密钥全部提取成功，18 个库全部解密。
-
-### 第二步：跑起来
-
-**不需要装任何依赖**——本项目只用 Python 标准库，有 Python 3.10+ 就行。
+### 1. 下载本项目
 
 ```bat
-python -m wecom_triage digest --db-dir tools\wecom-decrypt\wxwork_decrypted
+git clone https://github.com/Lzh289/wecom-triage.git
+cd wecom-triage
 ```
 
-或者双击 **`start.bat`** 打开面板（它会自动找 Python：优先本地 `.venv`，
-其次 `py` 启动器，最后 PATH 里的 `python`）。
+没装 git 也可以：仓库页面 **Code → Download ZIP**，解压后进入该目录。
 
-需要更新快照时用 **`refresh.bat`**：它会**先重新解密、再启动面板**。
+**不需要 `pip install`**——本项目只用 Python 标准库。
 
-首次也可以运行 `start.bat --db-dir tools\wecom-decrypt\wxwork_decrypted`。
-成功采集后，程序会把数据源目录记在本地缓存中，下次启动自动复用。
-目录优先级是：`--db-dir` → `WECOM_DB_DIR` 环境变量 → 缓存记住的目录 →
+### 2. 解密企业微信数据库（只需做一次）
+
+准备解密工具（放到哪都行，下面用 `D:\wecom-tools` 举例）：
+
+```bat
+git clone https://atomgit.com/gcw_xlkU87N4/wechat-decrypt.git D:\wecom-tools
+cd /d D:\wecom-tools
+pip install pycryptodome
+
+python find_wxwork_keys.py
+python decrypt_wxwork_db.py
+```
+
+第一条从运行中的企业微信进程里取密钥，第二条解密到 `D:\wecom-tools\wxwork_decrypted`。
+
+成功的标志是这两行：
+
+```
+结果: 16/16 salts 找到密钥
+Result: 18 decrypted, 2 copied, 0 failed
+```
+
+> 密钥提取需要企业微信**正在运行且已登录**；密钥会被缓存，之后重新解密只需几秒。
+
+### 3. 启动
+
+```bat
+start.bat --db-dir D:\wecom-tools\wxwork_decrypted
+```
+
+或者在项目目录里：
+
+```bat
+python -m wecom_triage digest --db-dir D:\wecom-tools\wxwork_decrypted
+```
+
+`start.bat` 会自动找 Python（优先本地 `.venv`，其次 `py` 启动器，最后 PATH 里的 `python`）。
+
+**成功采集一次之后，程序会记住这个目录**，以后直接双击 `start.bat` 就行，不用再带参数。
+
+目录解析优先级：`--db-dir` → 环境变量 `WECOM_DB_DIR` → 缓存记住的目录 →
 `WECOM_TOOL_DIR\wxwork_decrypted`（工具目录默认 `tools\wecom-decrypt`）→
 当前目录的 `wxwork_decrypted` → 原始 WXWork 目录。
 
-> 想用虚拟环境也可以（`python -m venv .venv`），脚本会自动优先使用它，
-> 但对一个零依赖项目来说不是必需的。
+### 4. 第一次打开：先定「谁更重要」
 
-环境里没有企业微信也能看效果：
+首次进入的是**设置页**，不是概览页。填完点「完成设置」进入概览，
+之后点右上角「设置」随时改，排序即时生效。
+
+### 5. 每天怎么用
+
+1. 双击 **`refresh.bat`**（先重新解密，再开面板），或者 `start.bat`（只开面板）
+2. 看左栏「私聊 · 谁在等我」
+3. 卡片点「看消息」可以**在面板里读完全文，而企业微信那边仍是未读**
+4. 点「看理由」能看到这一分怎么算出来的
+5. 不方便现在回的，点「本机忽略」
+
+### 没有企业微信也想先看效果？
 
 ```bat
-.venv\Scripts\python.exe examples\make_demo_db.py demo.db
-.venv\Scripts\python.exe -m wecom_triage serve --db demo.db --no-collect
+python examples\make_demo_db.py demo.db
+python -m wecom_triage serve --db demo.db --no-collect
 ```
+
+会用假数据生成一个演示库，界面完全一样（不含真实聊天内容）。
 
 ---
 
