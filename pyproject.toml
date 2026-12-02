@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "wecom-triage"
-version = "1.0.0"
+version = "1.1.0"
 description = "企业微信未读消息优先级概览：只读、纯本地、规则可解释"
 readme = "README.md"
 requires-python = ">=3.10"
