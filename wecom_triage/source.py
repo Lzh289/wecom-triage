@@ -294,8 +294,11 @@ class WeComSource:
                 for data in find_data_dirs(os.path.expanduser(root)):
                     if os.path.realpath(data) == target:
                         continue
+                    # 也要算上 -wal：企微运行时新数据只在日志里，
+                    # 只看 .db 会误判「快照是新的」。
                     newest = max((os.path.getmtime(os.path.join(data, n))
-                                  for n in os.listdir(data) if n.endswith(".db")),
+                                  for n in os.listdir(data)
+                                  if n.endswith(".db") or n.endswith("-wal")),
                                  default=0.0)
                     if newest > mine:
                         return newest - mine

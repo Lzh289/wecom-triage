@@ -163,6 +163,20 @@ python -m wecom_triage serve --db demo.db --no-collect
         重新解密一次即可：python decrypt_wxwork_db.py
 ```
 
+### 为什么有时「刚解密却还是旧数据」
+
+企业微信运行期间，新消息**只写进数据库日志（`.db-wal`）**，主库文件要等它退出时才合并。
+而解密工具只读主库，所以在线解密会少掉最后一段——实测差了将近一小时的未读。
+
+现在 `refresh`（`start.bat` 第一步）会：
+
+1. 正常解密主库
+2. 用同一个密钥把 `.db-wal` 里**已提交**的页也解出来，合并进快照
+3. 再合并 `-wal` 之后的数据页
+
+所以**不需要退出企业微信**也能拿到最新数据。合并只取「最后一个提交帧」之前的内容，
+和 SQLite 自己的可见性规则一致，不会读到写了一半的数据。
+
 **想看实时数据就重新解密**（密钥已缓存，几秒完成）。`start.bat` 每次启动都会自动做这件事，正常用不需要手动跑解密。
 
 首页会持续显示上次采集时间、快照文件时间及采集/配置错误。
@@ -358,6 +372,7 @@ python -m wecom_triage sessions   列出企业微信会话
 python -m wecom_triage collect    只采集不打分
 python -m wecom_triage init       生成默认配置
 python -m wecom_triage widget     桌面火花挂件（未读越多填得越满）
+python -m wecom_triage refresh    刷新快照（解密 + 合并企微 WAL）
 ```
 
 所有命令都支持 `--db-dir <解密后的目录>`。

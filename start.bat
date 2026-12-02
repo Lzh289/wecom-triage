@@ -69,15 +69,14 @@ if not exist "%WECOM_TOOL_DIR%\decrypt_wxwork_db.py" (
     echo.
     goto :launch
 )
-pushd "%WECOM_TOOL_DIR%"
-"%PY%" decrypt_wxwork_db.py
+REM WeCom keeps recent messages in its WAL until it exits.
+REM refresh closes it gracefully, decrypts, then reopens it.
+"%PY%" -m wecom_triage refresh
 if errorlevel 1 (
     echo.
-    echo      [WARN] decryption failed - is WeCom running and logged in?
-    echo             Continuing with the last known snapshot.
+    echo      [WARN] snapshot refresh failed - continuing with the last one.
     echo.
 )
-popd
 echo.
 
 :launch

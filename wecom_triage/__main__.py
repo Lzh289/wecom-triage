@@ -211,6 +211,16 @@ def cmd_serve(args) -> int:
     return 0
 
 
+def cmd_refresh(args) -> int:
+    """退出企业微信 -> 重新解密 -> 重启企业微信。
+
+    企业微信运行时，新消息只写在 WAL 日志里；不先让它正常退出，
+    解密出来的永远是上次退出时的旧数据。
+    """
+    from .refresh import refresh
+    return refresh(quiet=args.quiet, restart=not args.no_restart)
+
+
 def cmd_widget(args) -> int:
     """桌面火花挂件：未读越多，火花填得越满，满了开始燃烧。"""
     _load_cfg(args.config)
@@ -321,6 +331,12 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument("--renderer", default="auto", choices=["auto", "qt", "tk"],
                     help="渲染器：auto 优先 PyQt6（渐变光晕），没装就退回 Tk")
     sp.set_defaults(func=cmd_widget)
+
+    sp = sub.add_parser("refresh", parents=[common],
+                        help="刷新数据快照（退出企微 -> 解密 -> 重启企微）")
+    sp.add_argument("--quiet", action="store_true", help="少打印")
+    sp.add_argument("--no-restart", action="store_true", help="刷新后不重新打开企微")
+    sp.set_defaults(func=cmd_refresh)
 
     return p
 
