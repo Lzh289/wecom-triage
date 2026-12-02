@@ -123,6 +123,37 @@ class TestAssetPainter(unittest.TestCase):
 
         self.assertLess(opaque_count(3), opaque_count(10))
 
+    def test_brightness_grows_with_unread(self):
+        """未读越多，火花应该越亮——不只是面积变大。
+
+        注意要按 alpha 加权来量：透明窗口上人眼看到的是「颜色 × 不透明度」，
+        只看 RGB 的话，加色混合会把颜色很快拉到饱和，看不出差别。
+        """
+        def weighted_luminance(unread):
+            img = self._render(self._painter(), unread)
+            total = 0.0
+            count = 0
+            for y in range(img.height()):
+                for x in range(img.width()):
+                    c = img.pixelColor(x, y)
+                    alpha = c.alpha() / 255.0
+                    if alpha > 0.02:
+                        total += (c.red() + c.green() + c.blue()) * alpha
+                        count += 1
+            self.assertGreater(count, 0)
+            return total / count
+
+        low, mid, high = (weighted_luminance(n) for n in (2, 5, 9))
+        self.assertLess(low, mid, f"2 条({low:.0f}) 应该比 5 条({mid:.0f}) 暗")
+        self.assertLess(mid, high, f"5 条({mid:.0f}) 应该比 9 条({high:.0f}) 暗")
+        self.assertGreater(high - low, 30, "亮度差异要看得出来，不能只有几个色阶")
+
+    def test_burning_only_when_full(self):
+        from wecom_triage.flame import state_of
+        self.assertEqual(state_of(9, 10), "filling")
+        self.assertEqual(state_of(10, 10), "burning")
+        self.assertEqual(state_of(25, 10), "burning")
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

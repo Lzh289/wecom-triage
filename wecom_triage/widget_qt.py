@@ -129,7 +129,9 @@ class FlamePainter:
                 painter.translate(self.width / 2, self.height)
                 painter.scale(wobble, wobble)
                 painter.translate(-self.width / 2, -self.height)
+            painter.setOpacity(0.50 + 0.50 * ratio)
             self._paint_layers(painter)
+            painter.setOpacity(1.0)
             painter.restore()
 
         if state == "burning":
@@ -146,6 +148,7 @@ class FlamePainter:
         painter.setPen(pen)
         painter.setBrush(QColor(0, 0, 0, 0))
         painter.drawPath(self.outer)
+
 
     def _paint_glow(self, painter, ratio, phase, state):
         from PyQt6.QtCore import QPointF
@@ -372,26 +375,37 @@ class AssetFlamePainter:
     def paint(self, painter, ratio: float, phase: float, state: str,
               unread: int, show_count: bool):
         from PyQt6.QtCore import QPointF, QRectF, Qt
-        from PyQt6.QtGui import QColor, QRadialGradient
+        from PyQt6.QtGui import QColor, QPainter, QRadialGradient
 
         painter.setRenderHint(painter.RenderHint.Antialiasing, True)
 
         if state == "empty":
             painter.drawImage(self.offset_x, self.offset_y, self.outline)
         else:
-            if state == "burning":
-                self._paint_glow(painter, phase)
+            # 光晕一开始就有，强度随未读比例增强
+            self._paint_glow(painter, ratio, phase, state)
             painter.save()
-            if ratio < 1.0:
-                level = self.height * (1.0 - 0.93 * ratio)
-                painter.setClipRect(QRectF(0, level, self.width, self.height - level))
             if state == "burning":
                 breathe = 1.0 + 0.012 * math.sin(phase * 2 * math.pi)
                 painter.translate(self.width / 2, self.height)
                 painter.scale(breathe, breathe)
                 painter.translate(-self.width / 2, -self.height)
-            painter.drawPixmap(self.offset_x, self.offset_y, self.pixmap)
+
+            # 1) 本体：亮度随未读从暗到亮（未满时顶部柔边淡出）
+            painter.setOpacity(0.45 + 0.55 * ratio)
+            self._paint_body(painter, ratio)
+
+            # 2) 加色提亮：再叠一次自身，越满高光越亮、核心越白
+            if ratio > 0.12:
+                painter.setCompositionMode(
+                    QPainter.CompositionMode.CompositionMode_Plus)
+                painter.setOpacity(min(1.0, (ratio ** 1.6) * 1.1))
+                self._paint_body(painter, ratio)
+
+            painter.setCompositionMode(
+                QPainter.CompositionMode.CompositionMode_SourceOver)
             painter.restore()
+            painter.setOpacity(1.0)
 
         if state == "burning":
             self._paint_sparks(painter, phase)
@@ -399,14 +413,43 @@ class AssetFlamePainter:
         if show_count:
             self._paint_count(painter, unread, ratio)
 
-    def _paint_glow(self, painter, phase):
+    def _paint_body(self, painter, ratio):
+        """画素材本体；未填满时顶部用 alpha 渐变淡出，避免一条硬切边。"""
+        from PyQt6.QtCore import QPointF
+        from PyQt6.QtGui import QColor, QImage, QLinearGradient, QPainter
+
+        if ratio >= 0.999:
+            painter.drawPixmap(self.offset_x, self.offset_y, self.pixmap)
+            return
+
+        # 液面位置 + 一段渐隐带
+        level = self.height * (1.0 - 0.93 * ratio)
+        fade = max(6.0, self.height * 0.12)
+
+        body = QImage(self.width, self.height, QImage.Format.Format_ARGB32)
+        body.fill(QColor(0, 0, 0, 0))
+        inner = QPainter(body)
+        inner.drawPixmap(self.offset_x, self.offset_y, self.pixmap)
+
+        grad = QLinearGradient(QPointF(0, level - fade), QPointF(0, level + fade))
+        grad.setColorAt(0.0, QColor(0, 0, 0, 0))
+        grad.setColorAt(1.0, QColor(0, 0, 0, 255))
+        inner.setCompositionMode(QPainter.CompositionMode.CompositionMode_DestinationIn)
+        inner.fillRect(0, 0, self.width, self.height, grad)
+        inner.end()
+
+        painter.drawImage(0, 0, body)
+
+    def _paint_glow(self, painter, ratio, phase, state):
         from PyQt6.QtCore import QPointF
         from PyQt6.QtGui import QColor, QRadialGradient
 
         center = QPointF(self.width * 0.5, self.height * 0.62)
-        radius = self.width * 0.58
+        radius = self.width * (0.40 + 0.20 * ratio)
         grad = QRadialGradient(center, radius)
-        strength = 0.55 + 0.15 * math.sin(phase * 2 * math.pi)
+        strength = 0.12 + 0.55 * ratio
+        if state == "burning":
+            strength += 0.15 * math.sin(phase * 2 * math.pi)
         base = QColor(GLOW)
         base.setAlpha(int(strength * 120))
         grad.setColorAt(0.0, base)

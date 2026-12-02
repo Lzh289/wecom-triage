@@ -48,8 +48,9 @@ def main() -> int:
     cell_h = int(cell_w * 1.18)
     label_h = 36
     states = [(0, "没有未读：只有轮廓，中间透明"),
-              (6, "有未读：从底部往上填"),
-              (30, "填满：开始燃烧")]
+              (2, "少量未读：暗"),
+              (6, "较多未读：变亮"),
+              (10, "填满：开始燃烧")]
     capacity = 10
 
     canvas = QImage(cell_w * len(states), cell_h + label_h, QImage.Format.Format_ARGB32)
