@@ -391,6 +391,10 @@ class AssetFlamePainter:
                 painter.scale(breathe, breathe)
                 painter.translate(-self.width / 2, -self.height)
 
+            # 0) 先铺一层很淡的整朵火焰：少量未读时也能看出「有东西」
+            painter.setOpacity(0.16 + 0.14 * ratio)
+            painter.drawPixmap(self.offset_x, self.offset_y, self.pixmap)
+
             # 1) 本体：亮度随未读从暗到亮（未满时顶部柔边淡出）
             painter.setOpacity(0.45 + 0.55 * ratio)
             self._paint_body(painter, ratio)
@@ -532,6 +536,7 @@ class QtFlameWidget:
         self._thread = None
         self._drag = None
         self._moved = False
+        self._last_painted = None      # (未读, 状态, 是否显示数字)，用于判断要不要重绘
 
         self.app = QApplication.instance() or QApplication([])
         self.window = self._build_window(QWidget)
@@ -659,7 +664,17 @@ class QtFlameWidget:
         painter.end()
 
     def _tick(self):
-        if state_of(self._unread, self.capacity) == "burning":
+        """每 40ms 跑一次：状态变了要重绘，燃烧时还要推进动画。
+
+        之前只在「燃烧」时调用 update()，导致未读从 0 变成 2（非燃烧状态）
+        时画面永远停在上一次绘制的样子——挂件看着一直不亮。
+        """
+        state = state_of(self._unread, self.capacity)
+        key = (self._unread, state, self._show_count)
+        if key != self._last_painted:
+            self._last_painted = key
+            self.window.update()
+        elif state == "burning":
             self._phase = (self._phase + 40 / 1400.0) % 1.0
             self.window.update()
 
