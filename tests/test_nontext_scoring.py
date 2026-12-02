@@ -121,18 +121,19 @@ class TestTypeWeighting(unittest.TestCase):
         self.assertGreater(file_score, sticker_score, "文件要比表情重要")
         self.assertGreater(sticker_score, 0, "表情也要算数，不是 0 分")
 
-    def test_image_and_sticker_are_both_sticker_messages(self):
-        """整条只有一张图片，或只有一个动画表情——都算「表情消息」，同权重。"""
-        self.assertGreater(self._score("文件/链接/卡片", "[文件/链接/卡片]"),
-                           self._score("图片", "[图片]"))
-        self.assertEqual(self._score("图片", "[图片]"),
-                         self._score("动画表情", "[动画表情]"))
+    def test_image_weighs_more_than_sticker(self):
+        """单张图片可能是截图/照片，值得看；动画表情只是刷存在感。"""
+        file_score = self._score("文件/链接/卡片", "[文件/链接/卡片]")
+        image_score = self._score("图片", "[图片]")
+        sticker_score = self._score("动画表情", "[动画表情]")
+        self.assertGreater(file_score, image_score, "文件仍应高于图片")
+        self.assertGreater(image_score, sticker_score, "图片应高于动画表情")
 
     def test_text_with_emoji_is_still_text(self):
         """文本里带 emoji 不算表情消息：按文本类型、按字数给分。"""
         emoji_text = self._score("文本", "😀 明天见")
-        sticker_only = self._score("图片", "[图片]")
-        self.assertGreater(emoji_text, sticker_only, "带 emoji 的文本要比表情消息重要")
+        sticker_only = self._score("动画表情", "[动画表情]")
+        self.assertGreater(emoji_text, sticker_only, "带 emoji 的文本要比动画表情重要")
 
     def test_unknown_type_gets_small_bonus(self):
         self.assertGreater(self._score("50", "[50]"), self._score("动画表情", "[动画表情]"))
