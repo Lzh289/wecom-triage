@@ -214,6 +214,33 @@ python -m wecom_triage serve --db demo.db --no-collect
 | 有未读 | 从底部往上填，越满颜色越深（浅橙 → 橙红） |
 | 填满 | 轮廓开始抖动、火星上升、颜色呼吸——一眼就知道「该回消息了」 |
 
+> **想要更好看？** 默认用 Tkinter 渲染（纯标准库，零依赖），只有纯色分层。
+> 装上 PyQt6 后会自动改用 QPainter 渲染，做出**多层渐变火焰 + 柔光晕 + 火星**：
+>
+> ```bat
+> pip install PyQt6
+> ```
+>
+> 没装也不影响使用，只是效果朴素一些。想强制指定渲染器用 `--renderer qt|tk`。
+
+### 换成自己的火花
+
+内置的火焰素材在 `wecom_triage/assets/spark.png`（1024×1024，透明背景）。
+**换风格不用改代码**——做一张透明背景的 PNG 覆盖它就行：
+
+- 必须是带 alpha 通道的 PNG；白底图会被拒绝，自动退回内置矢量火焰
+- 建议 512~1024 见方，火焰居中
+- 「没有未读」时显示的那圈轮廓，也是从这张图的 alpha 自动提取的，
+  换图后轮廓会跟着变
+
+也可以临时指定别的图：
+
+```bat
+python -m wecom_triage widget --asset D:\art\my-flame.png
+```
+
+
+
 ```bat
 REM 默认 50 条填满，每 60 秒刷新
 python -m wecom_triage widget

@@ -20,6 +20,9 @@ classifiers = [
 # 数据库解密交给外部工具，见 README。
 dependencies = []
 
+[project.optional-dependencies]
+widget = ["PyQt6>=6.4"]
+
 [project.scripts]
 wecom-triage = "wecom_triage.__main__:main"
 wecom-triage-panel = "wecom_triage.panel:main"
@@ -28,4 +31,4 @@ wecom-triage-panel = "wecom_triage.panel:main"
 include = ["wecom_triage*"]
 
 [tool.setuptools.package-data]
-wecom_triage = ["web/*"]
+wecom_triage = ["web/*", "assets/*"]

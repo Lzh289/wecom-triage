@@ -216,18 +216,30 @@ def cmd_widget(args) -> int:
     _load_cfg(args.config)
     store = _open_store(args.db)
     try:
-        from .widget import FlameWidget
-        widget = FlameWidget(
-            store, args.config,
-            capacity=args.capacity,
-            interval=args.interval,
-            size=args.size,
-            source_kwargs={"db_dir": args.db_dir},
-            auto_collect=not args.no_collect,
-        )
-        return widget.run()
+        return _make_widget(store, args).run()
     finally:
         store.close()
+
+
+def _make_widget(store, args):
+    """渲染器选择：auto 优先 PyQt6（能画渐变光晕），没装就退回 Tk。"""
+    choice = getattr(args, "renderer", "auto")
+    asset = getattr(args, "asset", None) or os.environ.get("FLAME_ASSET")
+    common = dict(capacity=args.capacity, interval=args.interval, size=args.size,
+                  asset_path=asset,
+                  source_kwargs={"db_dir": args.db_dir},
+                  auto_collect=not args.no_collect)
+    if choice in ("auto", "qt"):
+        try:
+            from .widget_qt import QtFlameWidget
+            return QtFlameWidget(store, args.config, **common)
+        except ImportError:
+            if choice == "qt":
+                raise SystemExit("未安装 PyQt6。安装：pip install PyQt6")
+            print("[提示] 没装 PyQt6，退回 Tk 渲染（没有渐变光晕）。")
+            print("       想要更好看：pip install PyQt6")
+    from .widget import FlameWidget
+    return FlameWidget(store, args.config, **common)
 
 
 def cmd_panel(args) -> int:
@@ -303,6 +315,10 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument("--interval", type=float, default=60.0, help="自动刷新间隔秒（默认 60）")
     sp.add_argument("--size", type=int, default=170, help="挂件大小像素（默认 170）")
     sp.add_argument("--no-collect", action="store_true", help="只读缓存，不主动采集")
+    sp.add_argument("--asset", default=None,
+                    help="自定义火花素材（透明背景 PNG），默认用包内 assets/spark.png")
+    sp.add_argument("--renderer", default="auto", choices=["auto", "qt", "tk"],
+                    help="渲染器：auto 优先 PyQt6（渐变光晕），没装就退回 Tk")
     sp.set_defaults(func=cmd_widget)
 
     return p
