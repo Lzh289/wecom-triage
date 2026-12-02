@@ -124,7 +124,9 @@ class MessageRegressions(unittest.TestCase):
                                 "quiet_hours": {"enabled": False}})
         scorer = Scorer(cfg)
         score = scorer.score(MessageInput(content="急", create_time=1000), now=1000)
-        self.assertEqual(score.total, 83)
+        # 「急」只有 1 个字：关键词 +40，字数分段 -3，内容权重 ×2，
+        # 再加上默认身份锚点，合计 77（旧版没有字数信号，是 83）
+        self.assertEqual(score.total, 77)
         self.assertAlmostEqual(sum(s.delta for s in score.signals), score.total)
         score = scorer.score(MessageInput(content="收到 好的 哈哈", create_time=1000), now=1000)
         self.assertEqual(score.total, 0)

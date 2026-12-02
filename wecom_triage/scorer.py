@@ -26,6 +26,8 @@ SKIP_TIERS = ("skip",)
 
 # 系统消息类型（微信 local_type=10000）
 SYSTEM_MESSAGE_TYPES = ("系统消息",)
+# 能读到正文的类型
+TEXT_MESSAGE_TYPES = ("文本", "富文本")
 
 _QUESTION_MARKS = ("？", "?")
 _QUESTION_TAILS = ("吗", "呢", "么")
@@ -185,18 +187,42 @@ class Scorer:
         signals = []
         text = msg.content or ""
         keywords = self.cfg.get("keywords") or {}
-        for item in keywords.get("boost") or []:
-            word = item.get("w")
-            if word and word in text:
-                signals.append(Signal(f"命中关键词「{word}」", float(item.get("d", 0))))
-        for item in keywords.get("suppress") or []:
-            word = item.get("w")
-            if word and word in text:
-                signals.append(Signal(f"命中过滤词「{word}」", float(item.get("d", 0))))
-        bonus = float((self.cfg.get("msg_type_bonus") or {}).get(msg.msg_type, 0))
+        # 关键词只对真正读到正文的消息生效：图片/文件/表情的 content 是
+        # 我们生成的类型标签，拿它匹配关键词会误伤（例如「[动画表情]」）。
+        if msg.msg_type in TEXT_MESSAGE_TYPES:
+            for item in keywords.get("boost") or []:
+                word = item.get("w")
+                if word and word in text:
+                    signals.append(Signal(f"命中关键词「{word}」", float(item.get("d", 0))))
+            for item in keywords.get("suppress") or []:
+                word = item.get("w")
+                if word and word in text:
+                    signals.append(Signal(f"命中过滤词「{word}」", float(item.get("d", 0))))
+            if text.strip():
+                delta = self._length_delta(text)
+                if delta:
+                    signals.append(Signal(f"正文 {len(text.strip())} 字", delta))
+        bonus_map = self.cfg.get("msg_type_bonus") or {}
+        bonus = float(bonus_map.get(msg.msg_type, 0))
+        if not bonus and msg.msg_type not in TEXT_MESSAGE_TYPES:
+            # 没见过的类型（企业微信升级后新增的）也要算数
+            bonus = float(bonus_map.get("其它") or bonus_map.get("其他") or 0)
         if bonus:
             signals.append(Signal(f"消息类型：{msg.msg_type}", bonus))
         return signals
+
+    def _length_delta(self, text: str) -> float:
+        """按字数取分段分数：短句轻、长段落重。"""
+        bands = (self.cfg.get("text_length") or {}).get("bands") or []
+        length = len((text or "").strip())
+        for band in bands:
+            try:
+                limit, delta = int(band[0]), float(band[1])
+            except (TypeError, ValueError, IndexError):
+                continue
+            if length <= limit:
+                return delta
+        return 0.0
 
     def _capped_content(self, signals: List[Signal]):
         """对内容分做上下限封顶，并把「被截掉的部分」如实记进理由链。

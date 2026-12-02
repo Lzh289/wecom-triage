@@ -12,7 +12,7 @@
 """
 import time
 
-from .scorer import MessageInput, Scorer
+from .scorer import MessageInput, Scorer, SYSTEM_MESSAGE_TYPES
 from .collector import TEXT_TYPES, in_scope
 
 
@@ -117,11 +117,15 @@ def build_sessions(store, cfg: dict, now: float = None) -> list:
         last_self = store.last_self_key(username)
         inputs = []
         for index, m in enumerate(window, start=1):
-            # 读不到正文的类型（图片/文件/语音/系统消息）不能当文本打分，
-            # 否则预览里会出现原始 XML 这种没法读的内容。
             msg_type = m.get("msg_type") or "文本"
+            if msg_type in SYSTEM_MESSAGE_TYPES:
+                continue          # 系统消息不算「有人找你」
             content = (m.get("content") or "").strip()
-            if msg_type not in TEXT_TYPES or not content:
+            if msg_type not in TEXT_TYPES:
+                # 读不到正文的类型也要算数：用类型标签占位，
+                # 参与未读计数和类型权重打分。
+                content = f"[{msg_type or '其它'}]"
+            elif not content:
                 continue
             create_time = float(m.get("create_time") or 0)
             inputs.append(MessageInput(
@@ -137,6 +141,7 @@ def build_sessions(store, cfg: dict, now: float = None) -> list:
                 mentioned_me=bool(m.get("mentioned")),
             ))
 
+        shown_unread = len(inputs)
         placeholder = False
         if not inputs and window:
             # 未读全是图片/文件/语音等读不到正文的消息：不能让会话消失，
@@ -148,7 +153,7 @@ def build_sessions(store, cfg: dict, now: float = None) -> list:
             name=row["name"], messages=inputs, is_group=is_group, now=now,
             username=username,
             label=resolve_label(cfg, store, row["name"], username),
-            unread=unread_n if placeholder else None,
+            unread=shown_unread if not placeholder else unread_n,
         )
         if session is None:
             continue
