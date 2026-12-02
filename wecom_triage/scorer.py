@@ -425,8 +425,13 @@ class Scorer:
     # ---------------- 会话级 ----------------
     def score_session(self, name: str, messages: List[MessageInput],
                       is_group: bool, now: Optional[float] = None,
-                      username: str = "", label: str = None) -> Optional[SessionScore]:
-        """把一堆消息聚合成一个会话分数，用最高分那条作为会话代表。"""
+                      username: str = "", label: str = None,
+                      unread: int = None) -> Optional[SessionScore]:
+        """把一堆消息聚合成一个会话分数，用最高分那条作为会话代表。
+
+        ``unread`` 是源库里的真实未读数。窗口里可能有读不到正文的消息
+        （图片/文件/卡片）被过滤掉，所以不能简单用条数代替它。
+        """
         scored = [(m, self.score(m, now=now, name=name, username=username, label=label))
                   for m in messages]
         scored = [(m, s) for m, s in scored if not s.is_skip]
@@ -444,7 +449,7 @@ class Scorer:
             is_group=is_group,
             score=top_score.total,
             tier=top_score.tier,
-            unread=len(scored),
+            unread=int(unread) if unread is not None else len(scored),
             top_message=top_score,
             counts=counts,
             preview=(latest_msg.content or f"[{latest_msg.msg_type}，暂未识别正文]").replace("\n", " ")[:60],

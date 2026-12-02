@@ -13,7 +13,7 @@
 import time
 
 from .scorer import MessageInput, Scorer
-from .collector import in_scope
+from .collector import TEXT_TYPES, in_scope
 
 
 def resolve_label(cfg: dict, store, name: str, username: str):
@@ -37,6 +37,31 @@ def resolve_label(cfg: dict, store, name: str, username: str):
         if tag in labels:
             return tag
     return None
+
+
+def _placeholder_input(window: list, is_group: bool) -> MessageInput:
+    """把「全是非文本的未读窗口」折叠成一条可展示的占位消息。"""
+    counts = {}
+    for message in window:
+        msg_type = message.get("msg_type") or "其它"
+        counts[msg_type] = counts.get(msg_type, 0) + 1
+    if len(counts) == 1:
+        detail = next(iter(counts))
+    else:
+        detail = "、".join(f"{name} {count} 条" for name, count in
+                           sorted(counts.items(), key=lambda kv: -kv[1]))
+    last = window[-1]
+    return MessageInput(
+        content=f"[{len(window)} 条未读：{detail}]",
+        sender="",
+        msg_type="占位",
+        create_time=float(last.get("create_time") or 0),
+        is_group=is_group,
+        is_self=False,
+        already_replied=False,
+        streak=len(window),
+        mentioned_me=bool(last.get("mentioned")),
+    )
 
 
 def build_sessions(store, cfg: dict, now: float = None) -> list:
@@ -92,9 +117,15 @@ def build_sessions(store, cfg: dict, now: float = None) -> list:
         last_self = store.last_self_key(username)
         inputs = []
         for index, m in enumerate(window, start=1):
+            # 读不到正文的类型（图片/文件/语音/系统消息）不能当文本打分，
+            # 否则预览里会出现原始 XML 这种没法读的内容。
+            msg_type = m.get("msg_type") or "文本"
+            content = (m.get("content") or "").strip()
+            if msg_type not in TEXT_TYPES or not content:
+                continue
             create_time = float(m.get("create_time") or 0)
             inputs.append(MessageInput(
-                content=m.get("content") or "",
+                content=content,
                 sender=m.get("sender") or "",
                 msg_type=m.get("msg_type") or "文本",
                 create_time=create_time,
@@ -106,10 +137,18 @@ def build_sessions(store, cfg: dict, now: float = None) -> list:
                 mentioned_me=bool(m.get("mentioned")),
             ))
 
+        placeholder = False
+        if not inputs and window:
+            # 未读全是图片/文件/语音等读不到正文的消息：不能让会话消失，
+            # 否则用户看到微信有红点、程序却什么都没有。
+            inputs = [_placeholder_input(window, is_group)]
+            placeholder = True
+
         session = scorer.score_session(
             name=row["name"], messages=inputs, is_group=is_group, now=now,
             username=username,
             label=resolve_label(cfg, store, row["name"], username),
+            unread=unread_n if placeholder else None,
         )
         if session is None:
             continue
