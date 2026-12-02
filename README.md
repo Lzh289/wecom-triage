@@ -92,19 +92,34 @@ Result: 18 decrypted, 2 copied, 0 failed
 
 ### 3. 启动
 
-```bat
-start.bat --db-dir D:\wecom-tools\wxwork_decrypted
+以后**只要双击 `start.bat` 就够了**，它会依次做三件事：
+
+```
+[1/3] 重新解密数据快照
+[2/3] 启动桌面火花挂件
+[3/3] 启动面板窗口
 ```
 
-或者在项目目录里：
+为什么要先解密：本程序读的是**解密出来的快照**，不是实时库。
+你读完消息后如果不重新解密，面板会一直显示昨天的未读（实测就踩过这个坑）。
+`start.bat` 把这一步包进去了，所以双击即可，不用记命令。
+
+第一次使用需要告诉它解密工具在哪（设一次，永久生效）：
+
+```bat
+setx WECOM_TOOL_DIR D:\wecom-tools\wechat-decrypt
+```
+
+没设也能用：它会去找项目下的 `tools\wecom-decrypt`；都找不到就跳过第 1 步，
+用上一次的快照启动（面板顶部会提示"快照落后 N 分钟"）。
+
+只想看命令行输出：
 
 ```bat
 python -m wecom_triage digest --db-dir D:\wecom-tools\wxwork_decrypted
 ```
 
-`start.bat` 会自动找 Python（优先本地 `.venv`，其次 `py` 启动器，最后 PATH 里的 `python`）。
-
-**成功采集一次之后，程序会记住这个目录**，以后直接双击 `start.bat` 就行，不用再带参数。
+关掉面板窗口时，`start.bat` 会顺手把挂件也关掉。
 
 目录解析优先级：`--db-dir` → 环境变量 `WECOM_DB_DIR` → 缓存记住的目录 →
 `WECOM_TOOL_DIR\wxwork_decrypted`（环境变量指向解密工具目录）→
@@ -148,7 +163,7 @@ python -m wecom_triage serve --db demo.db --no-collect
         重新解密一次即可：python decrypt_wxwork_db.py
 ```
 
-**想看实时数据就重跑一次解密**（密钥已缓存，几秒完成）。`refresh.bat` 已经把这个动作串进去了。
+**想看实时数据就重新解密**（密钥已缓存，几秒完成）。`start.bat` 每次启动都会自动做这件事，正常用不需要手动跑解密。
 
 首页会持续显示上次采集时间、快照文件时间及采集/配置错误。
 文件时间只是快照新鲜度的参考；面板里的「重新采集」读取已有副本，不会执行解密。
