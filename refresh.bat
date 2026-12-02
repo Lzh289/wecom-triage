@@ -32,14 +32,14 @@ if errorlevel 1 (
 )
 
 REM ---- where the decryption tool lives ----
-if "%WECOM_TOOL_DIR%"=="" set "WECOM_TOOL_DIR=tools\wecom-decrypt"
+if "%WECOM_TOOL_DIR%"=="" set "WECOM_TOOL_DIR=%~dp0tools\wecom-decrypt"
 
 if not exist "%WECOM_TOOL_DIR%\decrypt_wxwork_db.py" (
     echo [WARN] decryption tool not found at:
     echo        %WECOM_TOOL_DIR%
     echo.
     echo   Set it explicitly, e.g.:
-    echo     set WECOM_TOOL_DIR=tools\wecom-decrypt
+    echo     set WECOM_TOOL_DIR=%~dp0tools\wecom-decrypt
     echo.
     echo   See README "How to use with WeCom" for how to get the tool.
     echo   Launching the panel with whatever data we already have...

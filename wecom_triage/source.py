@@ -197,10 +197,12 @@ def find_data_dirs(root: str) -> list:
 
 def resolve_db_dir(db_dir: str = None) -> str:
     db_dir = db_dir or os.environ.get("WECOM_DB_DIR")
-    tool_dir = os.environ.get("WECOM_TOOL_DIR", r"tools\wecom-decrypt")
+    # 解密工具目录只从环境变量或当前目录推断，不内置任何作者本机路径。
+    tool_dir = os.environ.get("WECOM_TOOL_DIR", "")
     candidates = [os.path.expanduser(db_dir)] if db_dir else [
-        os.path.join(tool_dir, "wxwork_decrypted"),
+        *([os.path.join(os.path.expanduser(tool_dir), "wxwork_decrypted")] if tool_dir else []),
         os.path.join(os.getcwd(), "wxwork_decrypted"),
+        os.path.join(os.getcwd(), "tools", "wxwork_decrypted"),
         *[os.path.expanduser(p) for p in DEFAULT_ROOTS],
     ]
     for root in candidates:

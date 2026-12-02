@@ -107,7 +107,7 @@ python -m wecom_triage digest --db-dir D:\wecom-tools\wxwork_decrypted
 **成功采集一次之后，程序会记住这个目录**，以后直接双击 `start.bat` 就行，不用再带参数。
 
 目录解析优先级：`--db-dir` → 环境变量 `WECOM_DB_DIR` → 缓存记住的目录 →
-`WECOM_TOOL_DIR\wxwork_decrypted`（工具目录默认 `tools\wecom-decrypt`）→
+`WECOM_TOOL_DIR\wxwork_decrypted`（环境变量指向解密工具目录）→
 当前目录的 `wxwork_decrypted` → 原始 WXWork 目录。
 
 ### 4. 第一次打开：先定「谁更重要」
@@ -139,7 +139,7 @@ python -m wecom_triage serve --db demo.db --no-collect
 「先解密再读取」意味着**你读到的不是实时数据**。解密之后收到的新消息，
 在重新解密之前不会出现在面板上。
 
-这是实测踩过的坑：解密于 18:01，消息来于 18:04，面板上什么都没有，看起来像坏了。
+容易忽略的是：这个过程没有任何提示，看起来就像程序坏了。
 
 程序会对比企业微信原库的文件时间，落后超过 1 分钟就提醒你：
 
