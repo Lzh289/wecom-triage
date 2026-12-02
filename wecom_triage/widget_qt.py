@@ -604,12 +604,35 @@ class QtFlameWidget:
             self.window.move(event.globalPosition().toPoint() - self._drag)
             self._moved = True
 
-    def _mouse_release(self, _event):
+    def _mouse_release(self, event):
         if self._moved:
             self._save_position()
+            self._drag = None
+            return
         self._drag = None
+        from PyQt6.QtCore import Qt
+        if event.button() == Qt.MouseButton.LeftButton:
+            # 单击 = 打开面板；双击会在 250ms 内到达并取消它，改成切换数字
+            self._schedule_open()
 
-    def _toggle_count(self, _event):
+    def _schedule_open(self):
+        from PyQt6.QtCore import QTimer
+        if getattr(self, "_click_timer", None) is None:
+            self._click_timer = QTimer(self.window)
+            self._click_timer.setSingleShot(True)
+            self._click_timer.timeout.connect(self._open_panel)
+        self._click_timer.start(250)
+
+    def _open_panel(self):
+        from .panel_open import open_panel
+        try:
+            open_panel(self.store, self.config_path, self.source_kwargs)
+        except Exception as e:
+            log.warning("打开面板失败：%s", e)
+
+    def _toggle_count(self, _event=None):
+        if getattr(self, "_click_timer", None) is not None:
+            self._click_timer.stop()        # 双击不该同时打开面板
         self._show_count = not self._show_count
         self.window.update()
 
@@ -619,6 +642,7 @@ class QtFlameWidget:
         menu = QMenu(self.window)
         menu.addAction(f"未读 {self._unread} 条").setEnabled(False)
         menu.addSeparator()
+        menu.addAction("打开面板", self._open_panel)
         menu.addAction("立即刷新", self._trigger_refresh)
         menu.addAction("隐藏数字" if self._show_count else "显示数字", self._toggle_count)
         menu.addSeparator()

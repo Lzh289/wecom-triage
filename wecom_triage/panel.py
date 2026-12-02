@@ -108,6 +108,11 @@ def main(argv=None) -> int:
                        {"db_dir": args.db_dir})
         httpd = create_server(app, port)
         url = f"http://127.0.0.1:{port}/"
+        # 记下端口，挂件「点一下打开面板」会用它
+        try:
+            store.set_meta("panel_port", str(port))
+        except Exception:
+            pass
         threading.Thread(target=httpd.serve_forever, daemon=True).start()
         print(f"面板已启动：{url}")
         print("（关掉面板窗口就会自动退出；本窗口也可以直接关掉）")

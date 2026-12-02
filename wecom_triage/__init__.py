@@ -10,7 +10,7 @@
 消息正文是 protobuf 包装，所以读取前需要先解密（见 README）。
 """
 
-__version__ = "1.1.0"
+__version__ = "1.2.0"
 
 import sys as _sys
 

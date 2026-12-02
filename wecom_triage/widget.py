@@ -147,8 +147,26 @@ class FlameWidget:
     def _on_release(self, _event):
         if getattr(self, "_moved", False):
             self._save_position()
+            return
+        # 单击 = 打开面板；双击会取消这个延时，改成切换数字
+        self._after_id = self.root.after(250, self._open_panel)
+
+    def _open_panel(self):
+        self._after_id = None
+        from .panel_open import open_panel
+        try:
+            open_panel(self.store, self.config_path, self.source_kwargs)
+        except Exception as e:
+            log.warning("打开面板失败：%s", e)
 
     def _toggle_count(self, _event=None):
+        pending = getattr(self, "_after_id", None)
+        if pending:
+            try:
+                self.root.after_cancel(pending)
+            except Exception:
+                pass
+            self._after_id = None
         self._show_count = not self._show_count
         self._redraw(force=True)
 
@@ -157,6 +175,7 @@ class FlameWidget:
         menu = tk.Menu(self.root, tearoff=0)
         menu.add_command(label=f"未读 {self._unread} 条", state="disabled")
         menu.add_separator()
+        menu.add_command(label="打开面板", command=self._open_panel)
         menu.add_command(label="立即刷新", command=self._trigger_refresh)
         menu.add_command(label="显示数字" if not self._show_count else "隐藏数字",
                          command=self._toggle_count)
