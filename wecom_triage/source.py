@@ -23,7 +23,9 @@ import logging
 import os
 import re
 import sqlite3
+import time
 from pathlib import Path
+
 
 class SourceError(RuntimeError):
     """读取企业微信数据失败（找不到库 / 还没解密 / 结构不符）。"""
@@ -128,6 +130,44 @@ def decode_content(blob, content_type: int = 0) -> str:
 
 
 # ---------------------------------------------------------------- 目录
+def listdir_retry(path: str, attempts: int = 5) -> list:
+    """os.listdir 的 EINTR 重试。
+
+    CPython 不会自动重试 readdir()——PEP 475 只覆盖 read/write/select 等，
+    目录流被信号打断后无法安全恢复，于是直接抛 InterruptedError。
+    「这次没读完」是瞬时状态，重试即可；权限、不存在之类的重试也没用，
+    所以只吞 InterruptedError。
+    """
+    for i in range(attempts):
+        try:
+            return os.listdir(path)
+        except InterruptedError:
+            if i == attempts - 1:
+                raise
+            log.debug("os.listdir 被信号打断，第 %d 次重试：%s", i + 1, path)
+            time.sleep(0.05 * (i + 1))
+    return []
+
+
+def describe_os_error(exc: OSError, path: str = "") -> str:
+    """把底层 OSError 翻成用户能照做的说明。"""
+    where = path or getattr(exc, "filename", "") or "数据目录"
+    if isinstance(exc, InterruptedError):
+        return (
+            "读取数据目录时被系统打断（重试多次仍失败）。\n"
+            "常见原因：杀毒软件实时扫描、网络盘断开、系统正在休眠。\n"
+            "请稍后点「重新采集」再试；若持续失败，换成本地固定磁盘上的目录。\n"
+            f"路径：{where}"
+        )
+    if isinstance(exc, PermissionError):
+        return (
+            "没有权限读取数据目录。\n"
+            "检查该目录的访问权限，或把解密结果复制到一个你有权限的目录后重新指定 --db-dir。\n"
+            f"路径：{where}"
+        )
+    return f"读取数据目录失败：{exc}\n路径：{where}"
+
+
 def find_data_dirs(root: str) -> list:
     """返回所有「含 session.db 的数据目录」。
 
@@ -144,7 +184,7 @@ def find_data_dirs(root: str) -> list:
     if os.path.isfile(os.path.join(root, "session.db")):
         return [root]
     out = []
-    for name in sorted(os.listdir(root)):
+    for name in sorted(listdir_retry(root)):
         path = os.path.join(root, name)
         if not os.path.isdir(path):
             continue
@@ -196,8 +236,12 @@ class WeComSource:
             return
         self._connecting = True
         try:
-            root = resolve_db_dir(self._db_dir)
-            dirs = find_data_dirs(root)
+            try:
+                root = resolve_db_dir(self._db_dir)
+                dirs = find_data_dirs(root)
+            except OSError as e:
+                # 别把裸的 [Errno 4] 甩到界面上，用户看不懂也没法处理。
+                raise SourceError(describe_os_error(e)) from e
             if not dirs:
                 raise SourceError(
                     "没找到企业微信的数据库目录。\n"

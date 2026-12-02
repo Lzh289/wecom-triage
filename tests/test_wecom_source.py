@@ -8,6 +8,7 @@ import sqlite3
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
@@ -17,7 +18,8 @@ from wecom_triage.pipeline import build_sessions
 from wecom_triage.source import open_source
 from wecom_triage.store import Store
 from wecom_triage.source import (
-    WeComSource, decode_content, find_data_dirs, is_plaintext_sqlite, resolve_db_dir,
+    SourceError, WeComSource, decode_content, describe_os_error, find_data_dirs,
+    is_plaintext_sqlite, listdir_retry, resolve_db_dir,
 )
 
 
@@ -259,6 +261,73 @@ class TestWeComPipeline(unittest.TestCase):
                 self.assertIn("项目组", names)
             finally:
                 store.close()
+
+
+class TestInterruptedDirectoryScan(unittest.TestCase):
+    """os.listdir 可能被信号打断（EINTR），一次失败不该让整次采集挂掉。"""
+
+    def _flaky(self, failures):
+        real = os.listdir
+        state = {"n": 0}
+
+        def inner(path):
+            state["n"] += 1
+            if state["n"] <= failures:
+                raise InterruptedError(4, "Interrupted system call", path)
+            return real(path)
+
+        return inner, state
+
+    def test_retries_transient_eintr(self):
+        with tempfile.TemporaryDirectory() as d:
+            open(os.path.join(d, "a"), "w").close()
+            flaky, state = self._flaky(2)
+            with patch("wecom_triage.source.os.listdir", side_effect=flaky):
+                self.assertEqual(listdir_retry(d), ["a"])
+            self.assertEqual(state["n"], 3, "前两次失败后第三次应成功")
+
+    def test_gives_up_and_raises(self):
+        with tempfile.TemporaryDirectory() as d:
+            flaky, state = self._flaky(99)
+            with patch("wecom_triage.source.os.listdir", side_effect=flaky):
+                with self.assertRaises(InterruptedError):
+                    listdir_retry(d, attempts=3)
+            self.assertEqual(state["n"], 3)
+
+    def test_find_data_dirs_survives_one_interruption(self):
+        with tempfile.TemporaryDirectory() as d:
+            data = os.path.join(d, "corp", "Data")
+            os.makedirs(data)
+            open(os.path.join(data, "session.db"), "w").close()
+            flaky, _ = self._flaky(1)
+            with patch("wecom_triage.source.os.listdir", side_effect=flaky):
+                self.assertEqual(find_data_dirs(d), [data])
+
+    def test_connect_reports_actionable_error(self):
+        """重试仍失败时给能照做的说明，而不是裸的 Errno 4。"""
+        with tempfile.TemporaryDirectory() as d:
+            os.makedirs(os.path.join(d, "corp", "Data"))
+            open(os.path.join(d, "corp", "Data", "session.db"), "w").close()
+            flaky, _ = self._flaky(99)
+            with patch("wecom_triage.source.os.listdir", side_effect=flaky):
+                with self.assertRaises(SourceError) as ctx:
+                    WeComSource(db_dir=d).connect()
+            msg = str(ctx.exception)
+            self.assertIn("被系统打断", msg)
+            self.assertNotIn("Errno 4", msg)
+
+    def test_permission_error_hint(self):
+        msg = describe_os_error(PermissionError(1, "Operation not permitted", "/x"))
+        self.assertIn("没有权限", msg)
+        self.assertIn("/x", msg)
+
+    def test_only_eintr_is_retried(self):
+        with tempfile.TemporaryDirectory() as d:
+            def boom(path):
+                raise PermissionError(1, "Operation not permitted", path)
+            with patch("wecom_triage.source.os.listdir", side_effect=boom):
+                with self.assertRaises(PermissionError):
+                    listdir_retry(d)
 
 
 if __name__ == "__main__":
