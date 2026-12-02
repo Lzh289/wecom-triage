@@ -79,9 +79,20 @@ class TestOpenPanel(unittest.TestCase):
         self.port = self.server.server_address[1]
         self.addCleanup(self.server.shutdown)
 
-    def test_opens_existing_panel(self):
+    def test_focuses_existing_window_instead_of_opening_new_page(self):
+        """面板窗口已经开着：切回它，不再新开页面。"""
         opened = []
         with patch.object(panel_open, "find_port", return_value=self.port), \
+                patch.object(panel_open, "focus_panel_window", return_value=True), \
+                patch.object(panel_open.webbrowser, "open", side_effect=opened.append):
+            ok = panel_open.open_panel()
+        self.assertTrue(ok)
+        self.assertEqual(opened, [], "已有窗口时不该再调 webbrowser.open")
+
+    def test_opens_page_when_no_window(self):
+        opened = []
+        with patch.object(panel_open, "find_port", return_value=self.port), \
+                patch.object(panel_open, "focus_panel_window", return_value=False), \
                 patch.object(panel_open.webbrowser, "open", side_effect=opened.append):
             ok = panel_open.open_panel()
         self.assertTrue(ok)
@@ -99,6 +110,7 @@ class TestOpenPanel(unittest.TestCase):
 
         with patch.object(panel_open, "find_port", side_effect=fake_find), \
                 patch.object(panel_open, "_spawn", side_effect=lambda cmd: started.append(cmd)), \
+                patch.object(panel_open, "focus_panel_window", return_value=False), \
                 patch.object(panel_open.webbrowser, "open") as opener:
             ok = panel_open.open_panel(wait=2.0)
         self.assertTrue(ok, "没有面板时应该先把它拉起来")
