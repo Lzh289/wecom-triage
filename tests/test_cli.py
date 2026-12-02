@@ -14,7 +14,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from wecom_triage.__main__ import _is_our_config, _load_cfg, build_parser
 
 # README / 文档里承诺存在的子命令
-DOCUMENTED_COMMANDS = {"init", "sessions", "collect", "digest", "handle", "serve", "panel"}
+DOCUMENTED_COMMANDS = {"init", "sessions", "collect", "digest", "handle", "serve", "panel", "widget"}
 
 
 class TestParser(unittest.TestCase):

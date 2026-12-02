@@ -66,7 +66,7 @@ class Store:
         if directory:
             os.makedirs(directory, exist_ok=True)
         self._lock = threading.Lock()
-        self._conn = sqlite3.connect(path, check_same_thread=False)
+        self._conn = sqlite3.connect(path, check_same_thread=False, timeout=10.0)  # 挂件/面板可能同时写，等锁而不是直接报 database is locked
         self._conn.row_factory = sqlite3.Row
         self._conn.execute("PRAGMA journal_mode=WAL")
         self._conn.executescript(SCHEMA)
