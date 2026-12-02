@@ -132,7 +132,7 @@ python -m wecom_triage digest --db-dir D:\wecom-tools\wxwork_decrypted
 
 ### 5. 每天怎么用
 
-1. 双击 **`refresh.bat`**（先重新解密，再开面板），或者 `start.bat`（只开面板）
+1. 双击 **`start.bat`**（刷新快照 → 启动挂件 → 打开面板，一条龙）
 2. 看左栏「私聊 · 谁在等我」
 3. 卡片点「看消息」可以**在面板里读完全文，而企业微信那边仍是未读**
 4. 点「看理由」能看到这一分怎么算出来的
