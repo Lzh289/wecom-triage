@@ -46,7 +46,8 @@ class FlameWidget:
                  size: int = 170,
                  source_kwargs: dict = None,
                  auto_collect: bool = True,
-                 asset_path: str = None):            # 素材图是 Qt 版的能力，Tk 版忽略
+                 asset_path: str = None,             # 素材图是 Qt 版的能力，Tk 版忽略
+                 title: str = "未读火花"):
         if capacity <= 0:
             raise ValueError("capacity 必须大于 0")
         self.store = store
@@ -75,7 +76,7 @@ class FlameWidget:
     # ---------------- 窗口 ----------------
     def _init_window(self):
         root = self.root
-        root.title("未读火花")
+        root.title(title)
         root.overrideredirect(True)          # 去掉标题栏和边框
         root.attributes("-topmost", True)    # 始终置顶
         self._transparent = self._apply_transparency()

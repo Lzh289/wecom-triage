@@ -81,7 +81,7 @@ def main(argv=None) -> int:
     parser.add_argument("--no-browser", action="store_true", help="不打开浏览器窗口")
     parser.add_argument("--no-collect", action="store_true", help="启动时不采集")
     parser.add_argument("--db-dir", default=None,
-                        help="微信数据库目录（macOS 指向解密后的目录）")
+                        help="企业微信数据库目录（解密后的目录）")
     args = parser.parse_args(argv)
 
     # ---------------- 配置 ----------------
@@ -113,7 +113,7 @@ def main(argv=None) -> int:
         print("（关掉面板窗口就会自动退出；本窗口也可以直接关掉）")
 
         if not args.no_collect:
-            print("正在后台采集微信数据，页面会自动刷新…")
+            print("正在后台采集企业微信数据，页面会自动刷新…")
             app.start_background_collect()
 
         # ---------------- 打开窗口 ----------------

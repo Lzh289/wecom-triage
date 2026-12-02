@@ -517,7 +517,7 @@ class QtFlameWidget:
     def __init__(self, store, config_path: str, capacity: int = 50,
                  interval: float = 60.0, size: int = 170,
                  source_kwargs: dict = None, auto_collect: bool = True,
-                 asset_path: str = None):
+                 asset_path: str = None, title: str = "未读火花"):
         from PyQt6.QtWidgets import QApplication, QWidget
 
         self.store = store
@@ -538,6 +538,7 @@ class QtFlameWidget:
         self._moved = False
         self._last_painted = None      # (未读, 状态, 是否显示数字)，用于判断要不要重绘
 
+        self.title = title
         self.app = QApplication.instance() or QApplication([])
         self.window = self._build_window(QWidget)
         self.painter = make_painter(self.size, self.height, asset_path)
@@ -546,7 +547,7 @@ class QtFlameWidget:
         from PyQt6.QtCore import Qt, QTimer
 
         win = QWidget()
-        win.setWindowTitle("未读火花")
+        win.setWindowTitle(self.title)
         win.setWindowFlags(
             Qt.WindowType.FramelessWindowHint
             | Qt.WindowType.WindowStaysOnTopHint

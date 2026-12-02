@@ -228,7 +228,8 @@ def _make_widget(store, args):
     common = dict(capacity=args.capacity, interval=args.interval, size=args.size,
                   asset_path=asset,
                   source_kwargs={"db_dir": args.db_dir},
-                  auto_collect=not args.no_collect)
+                  auto_collect=not args.no_collect,
+                  title="未读火花 · 企业微信")
     if choice in ("auto", "qt"):
         try:
             from .widget_qt import QtFlameWidget
