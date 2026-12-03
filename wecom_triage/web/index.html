@@ -35,6 +35,28 @@
   </aside>
 
   <div class="toast" id="toast"></div>
+  <div class="guide" id="encrypted-guide" hidden>
+    <div class="guide-card">
+      <h2>需要先解密聊天数据库</h2>
+      <p>这个程序是<b>只读</b>的，它不解密——微信自己的 <code>.db</code> 是加密的
+        （SQLCipher），开场不是 <code>SQLite format 3</code> 就是还没解密。</p>
+      <ol>
+        <li>用现成工具导出<b>明文</b>目录：<code>wxq</code>（pip 安装）、
+          <code>wechat-mac-export</code>；Windows 上通常不需要手动解密。</li>
+        <li>确认目录里有 <code>db_storage/session/session.db</code>，
+          且文件开头是明文的 SQLite 头。</li>
+        <li>用解密出来的目录重新启动：<br>
+          <code>python -m wechat_triage panel --db-dir &lt;解密后的目录&gt;</code></li>
+      </ol>
+      <p class="guide-note">还不确定哪里出问题？运行体检命令，它会逐项告诉你：
+        <code>python -m wechat_triage doctor --db-dir &lt;目录&gt;</code></p>
+      <p class="guide-detail" id="encrypted-guide-detail"></p>
+      <div class="guide-actions">
+        <button id="encrypted-guide-close">我明白了</button>
+      </div>
+    </div>
+  </div>
+
 
 <script src="/common.js"></script>
 <script>
@@ -104,7 +126,11 @@ function applyState(data) {
   // 采集刚结束：给一次反馈
   if (wasBusy) {
     if (state.collect_error) {
-      toast("采集失败：" + state.collect_error, true);
+      const err = String(state.collect_error);
+      if (/加密|密文|SQLCipher|not a database/i.test(err)) {
+        showEncryptedGuide(err.split("\n")[0]);
+      }
+      toast("采集失败：" + err.split("\n")[0], true);
     } else {
       const st = state.collect_stats || {};
       toast(`采集完成：新增 ${st["新增消息"] || 0} 条，${st["非文本跳过"] || 0} 条暂未识别正文`);

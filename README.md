@@ -404,6 +404,18 @@ python -m wecom_triage refresh    刷新快照（解密 + 合并企微 WAL）
 
 ---
 
+## 数据采集失败？先跑体检
+
+面板弹「采集失败」时跑一次体检，它会告诉你数据源、本地缓存分别是什么状态：
+
+`at
+.venv\Scripts\python.exe -m wecom_triage doctor
+`
+
+企业微信的数据同样需要先解密（用 ind_wxwork_keys.py + decrypt_wxwork_db.py
+导出 wxwork_decrypted），再用 --db-dir 指定；设好 WECOM_TOOL_DIR 后
+start.bat 会自动解密并合并 WAL。
+
 ## 已知限制
 
 | 限制 | 说明 |

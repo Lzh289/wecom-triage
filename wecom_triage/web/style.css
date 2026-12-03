@@ -567,3 +567,79 @@ code {
   .card { animation: none; }
   .brand .tagline { opacity: 1; animation: none; letter-spacing: .16em; }
 }
+
+
+/* 加密库引导页 */
+.guide {
+  position: fixed;
+  inset: 0;
+  background: rgba(20, 24, 32, 0.55);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  z-index: 60;
+  padding: 24px;
+}
+
+.guide[hidden] {
+  display: none;
+}
+
+.guide-card {
+  max-width: 560px;
+  background: var(--panel, #fff);
+  border-radius: 16px;
+  padding: 24px 26px;
+  box-shadow: 0 24px 60px rgba(0, 0, 0, 0.25);
+  line-height: 1.7;
+}
+
+.guide-card h2 {
+  margin: 0 0 10px;
+  font-size: 18px;
+}
+
+.guide-card p {
+  margin: 8px 0;
+}
+
+.guide-card ol {
+  margin: 10px 0 10px 20px;
+  padding: 0;
+}
+
+.guide-card li {
+  margin: 6px 0;
+}
+
+.guide-card code {
+  background: rgba(15, 23, 42, 0.07);
+  border-radius: 5px;
+  padding: 1px 5px;
+  font-size: 12.5px;
+}
+
+.guide-note {
+  font-size: 13px;
+  opacity: 0.75;
+}
+
+.guide-detail {
+  font-size: 12px;
+  opacity: 0.6;
+  word-break: break-all;
+}
+
+.guide-actions {
+  display: flex;
+  justify-content: flex-end;
+  margin-top: 14px;
+}
+
+.guide .guide-actions button {
+  padding: 8px 18px;
+  border-radius: 999px;
+  border: 1px solid rgba(15, 23, 42, 0.18);
+  background: var(--panel, #fff);
+  cursor: pointer;
+}

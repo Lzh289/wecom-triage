@@ -130,3 +130,31 @@ function renderColumns(sessions, container, opts) {
   container.innerHTML = block("私聊 · 谁在等我", priv, "没有待回复的私聊")
                        + block("群聊 · 值得看的少数几条", grp, "群聊里没有值得打扰你的消息");
 }
+
+
+/* 采集失败且原因是「数据库加密」时，给出能照做的引导，而不是只弹一句红字。 */
+function showEncryptedGuide(detail) {
+  const el = document.getElementById("encrypted-guide");
+  if (!el) return;
+  const note = document.getElementById("encrypted-guide-detail");
+  if (note) note.textContent = detail || "";
+  el.hidden = false;
+}
+
+function bindEncryptedGuide() {
+  const close = document.getElementById("encrypted-guide-close");
+  if (!close) return;
+  close.addEventListener("click", function () {
+    const el = document.getElementById("encrypted-guide");
+    if (el) el.hidden = true;
+  });
+}
+
+/* 没有 DOM 的环境（前端单测）不应该报错 */
+if (typeof document !== "undefined") {
+  if (document.readyState === "loading") {
+    document.addEventListener("DOMContentLoaded", bindEncryptedGuide);
+  } else {
+    bindEncryptedGuide();
+  }
+}

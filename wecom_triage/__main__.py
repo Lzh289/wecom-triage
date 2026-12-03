@@ -125,6 +125,14 @@ def cmd_sessions(args) -> int:
     return 0
 
 
+def cmd_doctor(args) -> int:
+    """体检：配置 / 数据源 / 本地缓存，直接给出下一步。"""
+    from .doctor import run as run_doctor
+    result = run_doctor(db_dir=args.db_dir, db_path=args.db,
+                        config_path=args.config)
+    return 0 if result["ok"] else 1
+
+
 def cmd_collect(args) -> int:
     cfg = _load_cfg(args.config)
     store = _open_store(args.db)
@@ -337,6 +345,10 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument("--quiet", action="store_true", help="少打印")
     sp.add_argument("--no-restart", action="store_true", help="刷新后不重新打开企微")
     sp.set_defaults(func=cmd_refresh)
+
+    sp = sub.add_parser("doctor", parents=[common],
+                        help="体检：检查配置/数据源/缓存，告诉你怎么修")
+    sp.set_defaults(func=cmd_doctor)
 
     return p
 
